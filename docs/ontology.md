@@ -78,3 +78,5 @@ An assistant acting for a person has the generated `work_describe`, `work_search
 - `internal/server/ontology_test.go`: each object equals its route's answer, strangers find nothing, a `participants` item resolves for its two people, a manager's view, paging "my overdue tasks", the tenant layer, drafts confirmed and stale, undo and its conflicts, and each action's availability against its route.
 - `internal/server/conformance_test.go` runs the workspace's conformance suite, vendored in `third_party/ontology-conformance`, in `make ci`.
 - `TestTheCoreDescriptorIsPinned` holds [ontology.json](ontology.json): a change to the core raises `ontology.Version`, then `UPDATE_ONTOLOGY=1 go test ./internal/server -run Pinned`.
+
+How it was designed and why: [ontology-design.md](ontology-design.md).
