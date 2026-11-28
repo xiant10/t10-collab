@@ -60,6 +60,14 @@ function validate(value: unknown, raw: Obj, path: string, errors: string[]): voi
 		}
 	}
 	for (const sub of (s.allOf as Obj[] | undefined) ?? []) validate(value, sub, path, errors);
+	if (Array.isArray(s.anyOf)) {
+		const fits = (s.anyOf as Obj[]).some((sub) => {
+			const inner: string[] = [];
+			validate(value, sub, path, inner);
+			return inner.length === 0;
+		});
+		if (!fits) fail("fits none of its forms");
+	}
 	if (isObj(s.not)) {
 		const inner: string[] = [];
 		validate(value, s.not, path, inner);
@@ -107,6 +115,16 @@ export function checkDescriptor(d: unknown): string[] {
 		for (const [prop, rawProp] of Object.entries(props)) {
 			const p = obj(rawProp);
 			if (typeof p.to === "string" && !declared(p.to)) err(`${name}.${prop}: ${p.to} isn't a declared type`);
+			if (p.variant !== undefined) err(`${name}.${prop}: only a tenant property names a variant`);
+		}
+		for (const prop of (t.text_search as string[] | undefined) ?? []) {
+			const p = obj(props[prop]);
+			if (!(prop in props) || (p.type !== "string" && p.type !== "text") || p.sensitivity !== undefined) {
+				err(`${name}.text_search: ${prop} isn't one of its string or text properties without a sensitivity`);
+			}
+		}
+		if (t.variant_by !== undefined && obj(props[String(t.variant_by)]).type !== "enum") {
+			err(`${name}.variant_by: ${t.variant_by} isn't one of its enum properties`);
 		}
 		for (const [link, rawLink] of Object.entries(obj(t.links))) {
 			const l = obj(rawLink);
@@ -167,6 +185,9 @@ function checkTenant(d: Obj): string[] {
 		const t = obj(types[name]);
 		const coreProps = obj(t.properties);
 		addProperties(name, obj(layer.properties), coreProps);
+		for (const [prop, rawProp] of Object.entries(obj(layer.properties))) {
+			if (obj(rawProp).variant !== undefined && t.variant_by === undefined) err(`${name}.${prop}: names a variant, but ${name} has no variant_by`);
+		}
 		addValues(name, obj(layer.values), coreProps, obj(layer.properties));
 		for (const [link, rawLinkLayer] of Object.entries(obj(layer.links))) {
 			const linkLayer = obj(rawLinkLayer);

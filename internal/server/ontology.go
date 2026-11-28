@@ -18,7 +18,11 @@ import (
 // errors answered as collab's own routes read and answer them.
 
 func (s *Server) newOntology() *ontology.Ontology {
-	o := ontology.New(ontology.Deps{Pool: s.Pool, Items: s.Items, Offers: s.Offers, Types: s.Types}, s.ontologyCaller, ontologyError)
+	d := ontology.Deps{Pool: s.Pool, Items: s.Items, Offers: s.Offers, Types: s.Types}
+	if s.Org != nil {
+		d.Member = s.Org.Member
+	}
+	o := ontology.New(d, s.ontologyCaller, ontologyError)
 	if err := o.Registry().Check(); err != nil {
 		panic(err)
 	}

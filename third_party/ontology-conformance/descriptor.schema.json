@@ -27,6 +27,8 @@
     "propertyKey": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]*$" },
     "interface": { "type": "string", "pattern": "^t10:[A-Z][A-Za-z]*$" },
     "typeRef": { "type": "string", "pattern": "^[a-z][a-z0-9_]*:[a-z][a-z0-9_]*$" },
+    "refTarget": { "description": "A ref's target type, or * for any object in any module.", "anyOf": [{ "$ref": "#/$defs/typeRef" }, { "const": "*" }] },
+    "description": { "description": "One English sentence, for agents.", "type": "string", "minLength": 1, "maxLength": 300 },
     "label": { "type": "string", "minLength": 1, "maxLength": 80 },
     "values": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 80 } },
     "property": {
@@ -38,10 +40,12 @@
         "name": { "$ref": "#/$defs/label" },
         "name_zh": { "$ref": "#/$defs/label" },
         "values": { "$ref": "#/$defs/values" },
-        "to": { "$ref": "#/$defs/typeRef" },
+        "to": { "$ref": "#/$defs/refTarget" },
         "sensitivity": { "enum": ["contact", "identity", "personal"] },
         "derived": { "type": "boolean" },
-        "sources": { "type": "boolean" }
+        "sources": { "type": "boolean" },
+        "description": { "$ref": "#/$defs/description" },
+        "variant": { "type": "string", "minLength": 1, "maxLength": 80 }
       },
       "allOf": [
         { "if": { "properties": { "type": { "const": "ref" } } }, "then": { "required": ["to"] }, "else": { "not": { "required": ["to"] } } },
@@ -58,10 +62,11 @@
         "name": { "$ref": "#/$defs/label" },
         "name_zh": { "$ref": "#/$defs/label" },
         "values": { "$ref": "#/$defs/values" },
-        "to": { "$ref": "#/$defs/typeRef" },
+        "to": { "$ref": "#/$defs/refTarget" },
         "sensitivity": { "enum": ["contact", "identity", "personal"] },
         "required": { "type": "boolean" },
-        "label": { "type": "boolean" }
+        "label": { "type": "boolean" },
+        "description": { "$ref": "#/$defs/description" }
       },
       "allOf": [
         { "if": { "properties": { "type": { "const": "ref" } } }, "then": { "required": ["to"] }, "else": { "not": { "required": ["to"] } } },
@@ -91,7 +96,9 @@
         "title": { "$ref": "#/$defs/propertyKey" },
         "implements": { "type": "array", "items": { "$ref": "#/$defs/interface" } },
         "properties": { "type": "object", "propertyNames": { "$ref": "#/$defs/propertyKey" }, "additionalProperties": { "$ref": "#/$defs/property" } },
-        "links": { "type": "object", "propertyNames": { "$ref": "#/$defs/key" }, "additionalProperties": { "$ref": "#/$defs/link" } }
+        "links": { "type": "object", "propertyNames": { "$ref": "#/$defs/key" }, "additionalProperties": { "$ref": "#/$defs/link" } },
+        "text_search": { "type": "array", "items": { "$ref": "#/$defs/propertyKey" } },
+        "variant_by": { "$ref": "#/$defs/propertyKey" }
       }
     },
     "actionType": {

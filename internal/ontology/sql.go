@@ -149,5 +149,24 @@ func order(s onto.Sort, after *onto.Position, cols map[string]column, a *args) (
 	return orderBy, fmt.Sprintf("((%s, i.id) %s (%s, %s))", col.sortExpr(), cmp, value, a.add(after.ID)), nil
 }
 
+// text is the condition for a search's q: any of its text properties holds it,
+// ignoring case.
+func text(q onto.Query, cols map[string]column, a *args) string {
+	if q.Q == "" {
+		return "true"
+	}
+	value := a.add(likeEscaper.Replace(q.Q))
+	var parts []string
+	for _, name := range q.TextSearch {
+		if col, ok := cols[name]; ok {
+			parts = append(parts, fmt.Sprintf("(%s ILIKE '%%' || %s || '%%')", col.expr, value))
+		}
+	}
+	if len(parts) == 0 {
+		return "false"
+	}
+	return "(" + strings.Join(parts, " OR ") + ")"
+}
+
 // quote is a SQL string literal, for names checked against a pattern already.
 func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
