@@ -18,7 +18,7 @@ Every read applies collab's one access policy (`internal/policy`) in SQL before 
 
 | Type | Reads for | Holds |
 | --- | --- | --- |
-| `work_item` | Its creator, owners, collaborators, the recipient of a pending offer, members of its list, and a manager of an owner as the tenant's manager visibility allows. An item of a `participants` type reads only for its creator, owners and pending recipient | `title`, `description`, `status`, `priority`, `deadline`, `type`, `state`, `list`, `subject`, `creator`, `created_at`, `updated_at`; `overdue`, `due_soon`; and for the caller `relation`, `pending_offers`, `working` and `comment_count`. Links: `owners`, `collaborators`, `comments`, `offers` |
+| `work_item` | Its creator, owners, collaborators, the recipient of a pending offer, members of its list, and a manager of an owner as the tenant's manager visibility allows. An item of a `participants` type reads only for its creator, owners and pending recipient | `title`, `description`, `status`, `priority`, `deadline`, `type`, `state`, `list`, `subject`, `about`, `creator`, `created_at`, `updated_at`; `overdue`, `due_soon`; and for the caller `relation`, `pending_offers`, `working` and `comment_count`. Links: `owners`, `collaborators`, `comments`, `offers` |
 | `list` | Its members | `name`, `archived`, `role` (the caller's), `created_at`. Links: `items`, `members` |
 | `comment` | Whoever reads its item | `body`, `author`, `item`, `created_at` |
 | `offer` | Its sender, its recipient, and the item's owners | `item`, `from`, `to`, `mode`, `note`, `state`, `created_at`, `responded_at` |
@@ -38,13 +38,19 @@ POST /v1/objects/work_item/search
 
 `working` counts the agent teammates told about the task in the last 15 minutes that haven't acted since; it can't be filtered or sorted on. A search sorts on the core's properties, not on type fields.
 
+**What a task is about.** `about` is a reference to any record (`"to": "*"`), such as `sales:deal:d1`: the item's subject. "Which tasks are about this deal" is a search with `about eq` its reference. `subject` holds the same reference as text, for clients from before `about`.
+
+**Names, text and counts.** Each object's `titles` names what its references point at: members (`auth:user`) by their display name, read through collab's org reads and kept for a minute, and the lists and tasks the caller may read. A member no longer active in the tenant goes unnamed. `q` finds text in a work item's `title` and `description` (its `text_search`), or a list's `name`, after the access policy. Every search answers `total`, counted in SQL with the same policy and filter, up to 1,000.
+
+Each property a model tends to misread carries a `description`: `relation`, `status` and `state`, `type`, `working`, `pending_offers`, `overdue`, `due_soon`, `subject` and `about`, an offer's `mode` and `state`, a list's `role`, and the parameters `due` (which sets `deadline`), `clear_deadline`, `send`'s `to` and `mode`, and `move`.
+
 ## Item types are the tenant layer
 
 The [item types](types.md) a tenant has are its tenant layer:
 
 - `work_item.type` takes their IDs, beside the built-in `collab.task`;
 - `work_item.state` takes their states;
-- each type's fields are properties named for the type, with its dot as an underscore: `sales.presales`'s `when` is `sales_presales__when`. A string field with options is an enum, a number a decimal, and the rest text, integer or boolean. They're set on items of that type only;
+- each type's fields are properties named for the type, with its dot as an underscore: `sales.presales`'s `when` is `sales_presales__when`. A string field with options is an enum, a number a decimal, and the rest text, integer or boolean. Each carries `variant`, its type's ID, under `work_item`'s `variant_by` `type`, and its title as its `description`. They're on items of that type only;
 - `work_item.move`'s `move` takes their transitions' IDs.
 
 The layer's revision counts every change to a type or a tenant's version of one.
@@ -71,7 +77,7 @@ A draft is confirmed under the person's rights at the time. One whose task chang
 
 ## Agent tools
 
-An assistant acting for a person has the generated `work_describe`, `work_search`, `work_get`, `work_propose` and `work_act`, with collab's `work_people` and `work_history`, under `work:read`, `work:propose` and `work:act`. The manifest lists `auto_apply`: with `work:apply` too, which the person grants by letting their assistant act without asking, `work_act` also takes the `propose` actions, with no draft, and the event it writes has `auto_apply: true` in its detail. An agent teammate, whose run's principal is a tenant agent account, also has its own tools under `work:write` and `work:send`: nobody would confirm its drafts, so it acts as itself. The list is the same for every caller; a teammate's tool refuses anyone else and says to draft with `work_propose`. See [api.md](api.md#agent-tools-mcp).
+An assistant acting for a person has the generated `work_describe`, `work_search`, `work_get` (with each link's total and first 5 objects), `work_links`, `work_propose`, `work_activity` (its drafts and what it did), `work_withdraw` (undo what it made through `work_act`, or drop a draft) and `work_act`, with collab's `work_people` and `work_history`, under `work:read`, `work:propose` and `work:act`. An undo through `work_withdraw` names the agent in the item's history. The manifest lists `auto_apply`: with `work:apply` too, which the person grants by letting their assistant act without asking, `work_act` also takes the `propose` actions, with no draft, and the event it writes has `auto_apply: true` in its detail. An agent teammate, whose run's principal is a tenant agent account, also has its own tools under `work:write` and `work:send`: nobody would confirm its drafts, so it acts as itself. The list is the same for every caller; a teammate's tool refuses anyone else and says to draft with `work_propose`. See [api.md](api.md#agent-tools-mcp).
 
 ## Checks
 

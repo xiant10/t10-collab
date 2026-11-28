@@ -50,24 +50,35 @@ func (o *Ontology) declareItems() {
 		Description: "Work people and agent teammates give each other: a task, or an item of a module's type such as a help request. Each says where it stands for the user: their relation to it, its pending offers, and the agent teammates working on it.",
 		Implements:  []string{"t10:HasDeadline", "t10:Commentable"},
 		Properties: map[string]onto.Property{
-			"title":          {Type: onto.String, Name: "Title", NameZh: "标题"},
-			"description":    {Type: onto.Text, Name: "Description", NameZh: "说明"},
-			"status":         {Type: onto.Enum, Name: "Status", NameZh: "状态", Values: statuses},
-			"priority":       {Type: onto.Enum, Name: "Priority", NameZh: "优先级", Values: priorities},
-			"deadline":       {Type: onto.Timestamp, Name: "Due", NameZh: "截止时间"},
-			"type":           {Type: onto.Enum, Name: "Type", NameZh: "类型", Values: []string{types.Task}},
-			"state":          {Type: onto.Enum, Name: "State", NameZh: "阶段"},
-			"list":           {Type: onto.Ref, To: "collab:list", Name: "List", NameZh: "清单"},
-			"subject":        {Type: onto.String, Name: "About", NameZh: "关于"},
-			"creator":        {Type: onto.Ref, To: "auth:user", Name: "Created by", NameZh: "创建人"},
-			"relation":       {Type: onto.Enum, Name: "Your relation", NameZh: "你和它的关系", Values: policy.Ties, Derived: true},
-			"pending_offers": {Type: onto.Integer, Name: "Offers waiting", NameZh: "待接收", Derived: true},
-			"working":        {Type: onto.Integer, Name: "Agents working on it", NameZh: "处理中的智能体", Derived: true},
-			"comment_count":  {Type: onto.Integer, Name: "Comments", NameZh: "评论数", Derived: true},
-			"overdue":        {Type: onto.Boolean, Name: "Overdue", NameZh: "已逾期", Derived: true},
-			"due_soon":       {Type: onto.Boolean, Name: "Due in a day", NameZh: "一天内到期", Derived: true},
-			"created_at":     {Type: onto.Timestamp, Name: "Created", NameZh: "创建时间"},
-			"updated_at":     {Type: onto.Timestamp, Name: "Updated", NameZh: "更新时间"},
+			"title":       {Type: onto.String, Name: "Title", NameZh: "标题"},
+			"description": {Type: onto.Text, Name: "Description", NameZh: "说明"},
+			"status": {Type: onto.Enum, Name: "Status", NameZh: "状态", Values: statuses,
+				Description: "A plain task's progress. An item of a module's type moves through its state instead, with work_item.move."},
+			"priority": {Type: onto.Enum, Name: "Priority", NameZh: "优先级", Values: priorities},
+			"deadline": {Type: onto.Timestamp, Name: "Due", NameZh: "截止时间"},
+			"type": {Type: onto.Enum, Name: "Type", NameZh: "类型", Values: []string{types.Task},
+				Description: "collab.task for a plain task, or a module's item type, such as a help request; its own fields carry it as their variant."},
+			"state": {Type: onto.Enum, Name: "State", NameZh: "阶段",
+				Description: "The step an item of a module's type is at, moved with work_item.move. Empty for a plain task, which has status instead."},
+			"list": {Type: onto.Ref, To: "collab:list", Name: "List", NameZh: "清单"},
+			"subject": {Type: onto.String, Name: "About (text)", NameZh: "关于",
+				Description: "The same reference as about, as text. Search about instead."},
+			"about": {Type: onto.Ref, To: onto.AnyType, Name: "About", NameZh: "关于",
+				Description: "The record the item is about, in any module, such as a deal. Search it with eq to find the items about a record."},
+			"creator": {Type: onto.Ref, To: "auth:user", Name: "Created by", NameZh: "创建人"},
+			"relation": {Type: onto.Enum, Name: "Your relation", NameZh: "你和它的关系", Values: policy.Ties, Derived: true,
+				Description: "The user's own tie to the item: owner, creator, collaborator, recipient of an offer, list member, or manager of its owner. Filter on it for my tasks."},
+			"pending_offers": {Type: onto.Integer, Name: "Offers waiting", NameZh: "待接收", Derived: true,
+				Description: "How many offers of the item wait for someone to accept or decline."},
+			"working": {Type: onto.Integer, Name: "Agents working on it", NameZh: "处理中的智能体", Derived: true,
+				Description: "How many agent teammates were told about the item in the last 15 minutes and haven't acted yet."},
+			"comment_count": {Type: onto.Integer, Name: "Comments", NameZh: "评论数", Derived: true},
+			"overdue": {Type: onto.Boolean, Name: "Overdue", NameZh: "已逾期", Derived: true,
+				Description: "true when the item is still to do or doing and its deadline has passed."},
+			"due_soon": {Type: onto.Boolean, Name: "Due in a day", NameZh: "一天内到期", Derived: true,
+				Description: "true when the item is still to do or doing and its deadline is within the next 24 hours."},
+			"created_at": {Type: onto.Timestamp, Name: "Created", NameZh: "创建时间"},
+			"updated_at": {Type: onto.Timestamp, Name: "Updated", NameZh: "更新时间"},
 		},
 		Links: map[string]onto.Link{
 			"owners":        {To: "auth:user", Many: true, Name: "Owners", NameZh: "负责人"},
@@ -76,6 +87,8 @@ func (o *Ontology) declareItems() {
 			"offers":        {To: "collab:offer", Many: true, Name: "Offers", NameZh: "转交"},
 		},
 		DefaultSort: onto.Sort{Property: "created_at", Desc: true},
+		TextSearch:  []string{"title", "description"},
+		VariantBy:   "type",
 		Search: func(ctx context.Context, c policy.Caller, q onto.Query) ([]item, error) {
 			cols, err := o.itemColumns(ctx, c)
 			if err != nil {
@@ -86,11 +99,25 @@ func (o *Ontology) declareItems() {
 			if err != nil {
 				return nil, err
 			}
+			match := text(q, cols, a)
 			orderBy, after, err := order(q.Sort, q.After, cols, a)
 			if err != nil {
 				return nil, err
 			}
-			return o.items(ctx, c, workitems.Query{Where: filter + " AND " + after, Args: a.values, Order: orderBy, Limit: q.Limit + 1})
+			return o.items(ctx, c, workitems.Query{Where: filter + " AND " + match + " AND " + after, Args: a.values, Order: orderBy, Limit: q.Limit + 1})
+		},
+		Count: func(ctx context.Context, c policy.Caller, q onto.Query, limit int) (int, error) {
+			cols, err := o.itemColumns(ctx, c)
+			if err != nil {
+				return 0, err
+			}
+			a := &args{first: workitems.FirstArg}
+			filter, err := where(q.Filter, cols, a)
+			if err != nil {
+				return 0, err
+			}
+			match := text(q, cols, a)
+			return o.d.Items.Count(ctx, c, workitems.Query{Where: filter + " AND " + match, Args: a.values}, limit)
 		},
 		Get: func(ctx context.Context, c policy.Caller, id string) (item, error) {
 			found, err := o.items(ctx, c, workitems.Query{Where: fmt.Sprintf("i.id = $%d", workitems.FirstArg), Args: []any{id}, Order: "i.id", Limit: 1})
@@ -122,8 +149,10 @@ func (o *Ontology) declareItems() {
 			if r.ListID != "" {
 				p["list"] = "collab:list:" + r.ListID
 			}
+			p["about"] = nil
 			if r.SubjectRef != "" {
 				p["subject"] = r.SubjectRef
+				p["about"] = r.SubjectRef
 			}
 			for key, f := range r.t.Fields.Properties {
 				if v, ok := r.Fields[key]; ok {
@@ -172,6 +201,7 @@ func (o *Ontology) itemColumns(ctx context.Context, c policy.Caller) (map[string
 		"state":          {expr: "i.state", sort: "COALESCE(i.state, '')", null: "''", kind: onto.Enum},
 		"list":           {expr: "('collab:list:' || i.list_id)", sort: "COALESCE(i.list_id, '')", null: "''", kind: onto.Ref, unsorted: true},
 		"subject":        {expr: "i.subject_ref", sort: "COALESCE(i.subject_ref, '')", null: "''", kind: onto.String},
+		"about":          {expr: "i.subject_ref", kind: onto.Ref, unsorted: true},
 		"creator":        {expr: "('auth:user:' || i.creator_id)", kind: onto.Ref, unsorted: true},
 		"relation":       {expr: "relation", kind: onto.Enum},
 		"pending_offers": {expr: "pending_offers", kind: onto.Integer},
@@ -302,9 +332,10 @@ func (o *Ontology) declareLists() {
 		Name: "list", Label: "List", LabelZh: "清单", Title: "name",
 		Description: "A shared list of tasks that its members manage together, often a team's. A member can take any unowned task on it.",
 		Properties: map[string]onto.Property{
-			"name":       {Type: onto.String, Name: "Name", NameZh: "名称"},
-			"archived":   {Type: onto.Boolean, Name: "Archived", NameZh: "已归档"},
-			"role":       {Type: onto.Enum, Name: "Your role", NameZh: "你的角色", Values: []string{"owner", "member"}, Derived: true},
+			"name":     {Type: onto.String, Name: "Name", NameZh: "名称"},
+			"archived": {Type: onto.Boolean, Name: "Archived", NameZh: "已归档"},
+			"role": {Type: onto.Enum, Name: "Your role", NameZh: "你的角色", Values: []string{"owner", "member"}, Derived: true,
+				Description: "The user's role on the list: an owner manages it and its members; a member works on its tasks."},
 			"created_at": {Type: onto.Timestamp, Name: "Created", NameZh: "创建时间"},
 		},
 		Links: map[string]onto.Link{
@@ -312,17 +343,19 @@ func (o *Ontology) declareLists() {
 			"members": {To: "auth:user", Many: true, Name: "Members", NameZh: "成员"},
 		},
 		DefaultSort: onto.Sort{Property: "name"},
+		TextSearch:  []string{"name"},
 		Search: func(ctx context.Context, c policy.Caller, q onto.Query) ([]list, error) {
 			a := &args{first: 4}
 			filter, err := where(q.Filter, cols, a)
 			if err != nil {
 				return nil, err
 			}
+			match := text(q, cols, a)
 			orderBy, after, err := order(q.Sort, q.After, cols, a)
 			if err != nil {
 				return nil, err
 			}
-			return o.lists(ctx, c, filter+" AND "+after, orderBy, q.Limit+1, a.values...)
+			return o.lists(ctx, c, filter+" AND "+match+" AND "+after, orderBy, q.Limit+1, a.values...)
 		},
 		Get: func(ctx context.Context, c policy.Caller, id string) (list, error) {
 			found, err := o.lists(ctx, c, "i.id = $4", "i.id", 1, id)
@@ -475,12 +508,14 @@ func (o *Ontology) declareOffers() {
 		Name: "offer", Label: "Hand-off", LabelZh: "转交", Title: "note",
 		Description: "A task sent from one person to another: an offer they accept or decline, or an assignment down the reporting line. mode transfer hands it over; share adds them beside the owners. Only people answer offers.",
 		Properties: map[string]onto.Property{
-			"item":         {Type: onto.Ref, To: "collab:work_item", Name: "Task", NameZh: "任务"},
-			"from":         {Type: onto.Ref, To: "auth:user", Name: "From", NameZh: "发送人"},
-			"to":           {Type: onto.Ref, To: "auth:user", Name: "To", NameZh: "接收人"},
-			"mode":         {Type: onto.Enum, Name: "Mode", NameZh: "方式", Values: []string{"transfer", "share"}},
-			"note":         {Type: onto.Text, Name: "Note", NameZh: "附言"},
-			"state":        {Type: onto.Enum, Name: "State", NameZh: "状态", Values: offerStates},
+			"item": {Type: onto.Ref, To: "collab:work_item", Name: "Task", NameZh: "任务"},
+			"from": {Type: onto.Ref, To: "auth:user", Name: "From", NameZh: "发送人"},
+			"to":   {Type: onto.Ref, To: "auth:user", Name: "To", NameZh: "接收人"},
+			"mode": {Type: onto.Enum, Name: "Mode", NameZh: "方式", Values: []string{"transfer", "share"},
+				Description: "transfer hands the task over to the recipient; share adds them beside the owners."},
+			"note": {Type: onto.Text, Name: "Note", NameZh: "附言"},
+			"state": {Type: onto.Enum, Name: "State", NameZh: "状态", Values: offerStates,
+				Description: "pending waits for the recipient; assigned went down the reporting line with no answer needed; the rest are how it ended."},
 			"created_at":   {Type: onto.Timestamp, Name: "Sent", NameZh: "发送时间"},
 			"responded_at": {Type: onto.Timestamp, Name: "Answered", NameZh: "答复时间"},
 		},

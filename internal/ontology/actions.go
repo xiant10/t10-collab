@@ -64,8 +64,8 @@ func (o *Ontology) declareActions() {
 		"title":          {Type: onto.String, Name: "Title", NameZh: "标题"},
 		"description":    {Type: onto.Text, Name: "Description", NameZh: "说明"},
 		"priority":       {Type: onto.Enum, Name: "Priority", NameZh: "优先级", Values: priorities},
-		"due":            {Type: onto.Timestamp, Name: "Due", NameZh: "截止时间"},
-		"clear_deadline": {Type: onto.Boolean, Name: "No due date", NameZh: "取消截止时间"},
+		"due":            {Type: onto.Timestamp, Name: "Due", NameZh: "截止时间", Description: "Sets the task's deadline."},
+		"clear_deadline": {Type: onto.Boolean, Name: "No due date", NameZh: "取消截止时间", Description: "true removes the task's deadline; don't give due with it."},
 	}
 	onto.AddAction(o.reg, onto.ActionType[policy.Caller, item]{
 		Name: "work_item.edit", On: "work_item", Label: "Edit", LabelZh: "修改",
@@ -127,7 +127,8 @@ func (o *Ontology) declareActions() {
 		Name: "work_item.move", On: "work_item", Label: "Move", LabelZh: "推进",
 		Description: "Take one of the steps a module's item type allows from the item's state, such as answering a help request. The company's steps are move's values in work_describe; the item's actions say whether a move is open to the user now.",
 		Params: map[string]onto.Param{
-			"move": {Type: onto.Enum, Name: "Step", NameZh: "步骤", Required: true, Label: true},
+			"move": {Type: onto.Enum, Name: "Step", NameZh: "步骤", Required: true, Label: true,
+				Description: "One of the steps the item's type allows; whether it's open now is in the item's actions."},
 			"note": {Type: onto.Text, Name: "Note", NameZh: "备注"},
 		},
 		Permission: policy.ActionWrite, Agent: onto.Propose,
@@ -190,8 +191,10 @@ func (o *Ontology) declareActions() {
 		Name: "work_item.send", On: "work_item", Label: "Send", LabelZh: "转交",
 		Description: "Send the user's task to a colleague, with a note. Down the user's reporting line it's assigned; otherwise it's an offer the colleague accepts or declines. transfer hands it over; share adds them beside the user. Find colleagues with work_people.",
 		Params: map[string]onto.Param{
-			"to":   {Type: onto.Ref, To: "auth:user", Name: "To", NameZh: "转给", Required: true},
-			"mode": {Type: onto.Enum, Name: "Mode", NameZh: "方式", Values: []string{offers.ModeTransfer, offers.ModeShare}},
+			"to": {Type: onto.Ref, To: "auth:user", Name: "To", NameZh: "转给", Required: true,
+				Description: "The colleague to send it to, an auth:user reference from work_people."},
+			"mode": {Type: onto.Enum, Name: "Mode", NameZh: "方式", Values: []string{offers.ModeTransfer, offers.ModeShare},
+				Description: "transfer hands the task over; share adds the colleague beside the user."},
 			"note": {Type: onto.Text, Name: "Note", NameZh: "附言"},
 		},
 		Permission: policy.ActionSend, Agent: onto.Propose,
@@ -221,8 +224,8 @@ func (o *Ontology) declareCreate() {
 			"title":       {Type: onto.String, Name: "Title", NameZh: "标题", Required: true},
 			"description": {Type: onto.Text, Name: "Description", NameZh: "说明"},
 			"priority":    {Type: onto.Enum, Name: "Priority", NameZh: "优先级", Values: priorities},
-			"due":         {Type: onto.Timestamp, Name: "Due", NameZh: "截止时间"},
-			"subject":     {Type: onto.String, Name: "About", NameZh: "关于"},
+			"due":         {Type: onto.Timestamp, Name: "Due", NameZh: "截止时间", Description: "Sets the task's deadline."},
+			"subject":     {Type: onto.String, Name: "About", NameZh: "关于", Description: "A reference to the record the task is about, such as a deal; it becomes the task's about."},
 		},
 		Permission: policy.ActionWrite, Idempotent: true, Undo: true, UndoWindow: undoWindow, Agent: onto.Undoable,
 		Validate: func(_ context.Context, _ policy.Caller, _ struct{}, in onto.Input) []onto.FieldError {
@@ -249,7 +252,7 @@ func (o *Ontology) declareCreate() {
 			if err := json.Unmarshal(u.Payload, &payload); err != nil {
 				return onto.Result{}, err
 			}
-			if err := o.d.Items.UndoCreate(ctx, c, payload.Item); err != nil {
+			if err := o.d.Items.UndoCreate(ctx, c, payload.Item, u.Agent); err != nil {
 				return onto.Result{}, err
 			}
 			return onto.Result{Type: "work_item", ID: payload.Item}, nil

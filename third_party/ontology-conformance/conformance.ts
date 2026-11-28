@@ -23,6 +23,7 @@
  *   sensitive: optionally, a reference in_scope sees with a value in a sensitive property, for the masking checks.
  *     Without it the suite looks for one with in_scope's search of each type that has a sensitive property;
  *   mcp: optionally, the path of the module's MCP endpoint, /mcp when left out.
+ * agent_apply's grant also holds <prefix>:act, which <prefix>_withdraw needs to undo what an agent applied.
  * An object may be "$first:<type>", the first object in_scope's search finds, or "$newest:<type>", the same, read
  * when it's used. The self-test needs Go and the t10-modkit checkout beside this workspace.
  */
@@ -299,6 +300,39 @@ export async function runSuite(base: string, config: Config, log: (line: string)
 		const a = await call("GET", "/v1/proposals", person);
 		must(a.status === 200 && Array.isArray(a.body?.proposals), `answered ${a.status} ${a.text}`);
 	});
+	await check("search answers a total across pages", async () => {
+		const { type, body: q, limit, expect } = config.search;
+		const a = await call("POST", `/v1/objects/${type}/search`, person, { ...q, limit });
+		must(a.status === 200, `search answered ${a.status} ${a.text}`);
+		must(a.body.total === expect && a.body.total_capped === false, `total ${a.body.total}, total_capped ${a.body.total_capped}, not ${expect} and false`);
+	});
+	const textType = Object.entries(descriptor?.object_types ?? {}).find(([, t]: [string, Json]) => (t.text_search ?? []).length > 0)?.[0];
+	const plainType = Object.entries(descriptor?.object_types ?? {}).find(([, t]: [string, Json]) => (t.text_search ?? []).length === 0)?.[0];
+	await check(
+		"search takes q over a type's text_search, and refuses it on a type without",
+		async () => {
+			if (textType) {
+				const a = await call("POST", `/v1/objects/${textType}/search`, person, { q: `conformance-${randomUUID()}` });
+				must(a.status === 200 && a.body.objects.length === 0 && a.body.total === 0, `q nothing matches answered ${a.status} ${a.text.slice(0, 200)}`);
+			}
+			if (plainType) {
+				const b = await call("POST", `/v1/objects/${plainType}/search`, person, { q: "x" });
+				must(b.status === 400 && b.body?.error === "filter_not_allowed", `q on ${plainType} answered ${b.status} ${b.text}`);
+			}
+		},
+		textType || plainType ? undefined : "the descriptor declares no object type",
+	);
+	await check("objects name the module's own references they point at", async () => {
+		const o = await call("GET", objectPath(config.visible), person);
+		must(o.status === 200, `GET ${config.visible} answered ${o.status}`);
+		const props = descriptor.object_types[split(config.visible).type]?.properties ?? {};
+		for (const [name, value] of Object.entries(o.body.properties ?? {})) {
+			if (props[name]?.type !== "ref" || typeof value !== "string" || split(value).module !== descriptor.module) continue;
+			const target = await call("GET", objectPath(value), person);
+			if (target.status !== 200) continue;
+			must(o.body.titles?.[value] === target.body.title, `titles[${value}] is ${o.body.titles?.[value]}, not ${target.body.title}`);
+		}
+	});
 
 	// The generated tools, over MCP, as an agent calls them.
 	const mcpPath = config.mcp ?? "/mcp";
@@ -362,7 +396,7 @@ export async function runSuite(base: string, config: Config, log: (line: string)
 	const autoApply = () => (manifest?.features ?? []).includes("auto_apply");
 	const declaresSensitive = () => Object.keys(descriptor?.object_types ?? {}).some((t) => sensitiveOf(t).length > 0);
 	const generatedNames = () => {
-		const names = ["describe", "search", "get", "propose"].map((t) => `${prefix}_${t}`);
+		const names = ["describe", "search", "get", "links", "propose", "activity", "withdraw"].map((t) => `${prefix}_${t}`);
 		const tiers = Object.values(descriptor?.action_types ?? {}).map((a: Json) => a.agent);
 		if (tiers.includes("undoable") || (autoApply() && tiers.includes("propose"))) names.push(`${prefix}_act`);
 		return names;
@@ -380,6 +414,50 @@ export async function runSuite(base: string, config: Config, log: (line: string)
 	await check("tool results are marked as data", async () => {
 		const a = await tool(`${prefix}_get`, { ref: config.visible });
 		must(a.data !== undefined && a.data.ref === config.visible, `${prefix}_get answered outside <module_record>: ${a.text.slice(0, 200)}`);
+	});
+
+	const visibleLinks = Object.keys(descriptor?.object_types?.[split(config.visible).type]?.links ?? {});
+	await check(
+		"get shows each link's total and first objects",
+		async () => {
+			const o = await toolData(`${prefix}_get`, { ref: config.visible });
+			for (const link of visibleLinks) {
+				const l = o.links?.[link];
+				must(l && (typeof l.total === "number" || typeof l.error === "string") && Array.isArray(l.objects) && l.objects.length <= 5, `links.${link} is ${JSON.stringify(l)}`);
+			}
+		},
+		visibleLinks.length > 0 ? undefined : "the visible object's type declares no link",
+	);
+	await check(
+		"links follows a link with the person's rights",
+		async () => {
+			const page = await toolData(`${prefix}_links`, { ref: config.visible, link: visibleLinks[0] });
+			must(Array.isArray(page.objects) && typeof page.total === "number", `${prefix}_links answered ${JSON.stringify(page).slice(0, 200)}`);
+			const { module, type } = split(config.visible);
+			const missing = await tool(`${prefix}_links`, { ref: `${module}:${type}:conformance-missing`, link: visibleLinks[0] });
+			must(missing.error === "not_found", `an object nobody sees answered ${missing.error ?? "results"}`);
+		},
+		visibleLinks.length > 0 ? undefined : "the visible object's type declares no link",
+	);
+	await check("agent search lists only the actions allowed now", async () => {
+		const { type, body: q } = config.search;
+		const page = await toolData(`${prefix}_search`, { type, ...q });
+		for (const o of page.objects as Json[]) {
+			for (const a of o.actions as Json[]) {
+				must(a.allowed === true, `${o.ref} lists ${a.action}, which isn't allowed`);
+				must(descriptor.action_types[a.action]?.agent !== "never", `${o.ref} lists ${a.action}, whose tier is never`);
+			}
+		}
+	});
+	await check("activity lists the person's drafts, and withdraw dismisses one", async () => {
+		const b = await body(config.apply);
+		const drafted = await toolData(`${prefix}_propose`, { action: config.apply.action, ...(b.object ? { object: b.object } : {}), params: b.params });
+		const id = drafted.proposal;
+		const activity = await toolData(`${prefix}_activity`, {});
+		must(Array.isArray(activity.done) && (activity.drafts as Json[]).some((d) => d.id === id), `${prefix}_activity doesn't list the draft ${id}`);
+		await toolData(`${prefix}_withdraw`, { proposal_id: id });
+		const again = await tool(`${prefix}_withdraw`, { proposal_id: id });
+		must(again.error === "proposal_closed", `withdrawing it again answered ${again.error ?? "a result"}`);
 	});
 
 	await check("describe leaves out the actions agents may not take", async () => {
@@ -532,6 +610,26 @@ export async function runSuite(base: string, config: Config, log: (line: string)
 		},
 		noAutoApply ?? (config.undo || config.auto_apply ? undefined : "the config names no undo or auto_apply action"),
 	);
+
+	await check(
+		"withdraw undoes what an agent applied, and only that",
+		async () => {
+			const got = await act(config.undo!, applier);
+			must(got.data?.undo?.id, `${prefix}_act answered ${got.error ? `error ${got.error}` : got.text.slice(0, 200)}`);
+			const id = got.data.undo.id;
+			if (config.tokens.agent_read_only) {
+				const refused = await tool(`${prefix}_withdraw`, { undo_id: id }, config.tokens.agent_read_only);
+				must(refused.error === "forbidden" || refused.status === 403, `withdraw with only ${prefix}:read answered ${refused.error ?? "a result"}`);
+			}
+			await toolData(`${prefix}_withdraw`, { undo_id: id }, applier);
+			must(!(await call("GET", "/v1/undo", person)).body.undo.some((u: Json) => u.id === id), "GET /v1/undo still lists what the agent undid");
+			const own = await apply(config.undo!, person, `conformance-${randomUUID()}`);
+			must(own.status === 200 && own.body?.undo?.id, `the person's apply answered ${own.status} ${own.text}`);
+			const theirs = await tool(`${prefix}_withdraw`, { undo_id: own.body.undo.id }, applier);
+			must(theirs.error === "not_found", `withdrawing what the person applied answered ${theirs.error ?? "a result"}`);
+		},
+		!config.undo ? "the config names no undoable action" : !applier ? "the config names no tokens.agent_apply" : undefined,
+	);
 	return failed;
 }
 
@@ -570,6 +668,10 @@ const breaks: Record<string, string> = {
 	"done-list": "done lists what agents did",
 	"done-owner": "done lists what agents did",
 	"done-delegated": "done lists what agents did",
+	total: "search answers a total",
+	"agent-links": "get shows each link's total",
+	"agent-lean": "agent search lists only the actions allowed now",
+	"withdraw-owner": "withdraw undoes what an agent applied",
 };
 
 async function freePort(): Promise<number> {

@@ -84,6 +84,27 @@ func (s *Service) Find(ctx context.Context, c policy.Caller, q Query) ([]Standin
 	return found, nil
 }
 
+// Count answers how many items the caller can read, or a manager may as the
+// tenant allows, match q, stopping at limit: what Find would answer, counted.
+func (s *Service) Count(ctx context.Context, c policy.Caller, q Query, limit int) (int, error) {
+	reports := s.Reports(ctx, c)
+	where := "true"
+	if q.Where != "" {
+		where = q.Where
+	}
+	scoped := "SELECT i.*, t.*, " + policy.TieSQL + ` AS relation,
+		(SELECT count(*) FROM collab.offers f WHERE f.tenant_id = i.tenant_id AND f.item_id = i.id AND f.state = 'pending') AS pending_offers,
+		(SELECT count(*) FROM collab.comments m WHERE m.tenant_id = i.tenant_id AND m.item_id = i.id AND m.deleted_at IS NULL) AS comment_count
+		FROM collab.work_items i CROSS JOIN LATERAL ` + policy.TiesSQL("$2") + ` t
+		WHERE ` + policy.VisibleSQL("$1", "$2") + " OR " + policy.ReportsSQL("$1", "$3::text[]")
+	sql := "WITH scoped AS (" + scoped + ") SELECT count(*) FROM (SELECT 1 FROM scoped i WHERE " + where + " LIMIT $4) n"
+	var n int
+	if err := s.pool.QueryRow(ctx, sql, append([]any{c.TenantID, c.UserID, reports, limit}, q.Args...)...).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count items: %w", err)
+	}
+	return n, nil
+}
+
 // Reports are whose owned items the caller may read as their manager, as the
 // tenant allows. A manager's view is extra: when the org can't be read now, a
 // search still answers what the caller's own ties give them.
@@ -111,7 +132,9 @@ const workingSQL = `(SELECT count(DISTINCT o.for_user_id) FROM collab.outbox o
 // one else owns it, follows it, was sent it or commented on it, and it isn't on
 // a list. ErrInUse refuses it otherwise, and ErrGone answers an item already
 // deleted, so an undo that was interrupted can run again.
-func (s *Service) UndoCreate(ctx context.Context, c policy.Caller, id string) error {
+// agent, when set, names the agent that undid it for the caller, for the
+// item's history.
+func (s *Service) UndoCreate(ctx context.Context, c policy.Caller, id, agent string) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var deleted bool
 		err := tx.QueryRow(ctx, "SELECT deleted_at IS NOT NULL FROM collab.work_items WHERE tenant_id = $1 AND id = $2 AND creator_id = $3",
@@ -143,6 +166,10 @@ func (s *Service) UndoCreate(ctx context.Context, c policy.Caller, id string) er
 		if _, err := tx.Exec(ctx, "UPDATE collab.work_items SET deleted_at = now() WHERE tenant_id = $1 AND id = $2", c.TenantID, id); err != nil {
 			return fmt.Errorf("delete item: %w", err)
 		}
-		return activity.Record(ctx, tx, c, activity.Change{ItemID: id, Kind: "item.deleted", Detail: map[string]any{"undo": true}})
+		detail := map[string]any{"undo": true}
+		if agent != "" {
+			detail["agent"] = agent
+		}
+		return activity.Record(ctx, tx, c, activity.Change{ItemID: id, Kind: "item.deleted", Detail: detail})
 	})
 }

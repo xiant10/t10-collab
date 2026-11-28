@@ -120,7 +120,17 @@ The preview found that nothing in Workbench let a person undo the task their ass
 - Workbench's Home shows **Done for you** (已为您完成) under **For you to confirm**, with entries an agent made, each with Undo (撤销); a record's page shows those about it. A confirmed draft isn't listed: the person decided it.
 - `ti`'s instructions say to use `_act` when an action can be undone, without asking, and to draft everything else without asking: the preview's `ti` drafted the create because its instructions said to ask before any change.
 
-### 9. How the module rules hold
+### 9. What an agent sees: links, names, variants
+
+Added by the workspace change `agent-ontology-tools` (t10-modkit v0.6.0).
+
+- **`about` beside `subject`.** An item's subject was already a reference to another module's record, but declared a `string`. Retyping it would need a new `api_version`, so `about` is added as a reference to any record (`"to": "*"`), filterable on the existing index, and `subject` stays.
+- **Item-type fields as variants.** `work_item` names `type` as its `variant_by`, and each `<type>__<field>` property carries its type as `variant`, so an agent knows which fields apply to which item. The names stay flat, so clients don't change.
+- **Names from a minute's cache.** Collab keeps no copy of member names. Its `Titles` hook reads members through the org client and keeps each name for 60 seconds, so a page of answers costs at most one read per member a minute.
+- **Counting in SQL.** `work_item` counts with the same scoped query as its search, capped at 1,001. Lists, comments and offers use the library's count, paging their light search, because they stay small per person.
+- **An agent undoes only what an agent did.** `work_withdraw` reaches the same undo as the route, and the item's history records the agent in the deletion's detail.
+
+### 10. How the module rules hold
 
 - **One module, one database:** collab's objects, drafts and undo entries are in schema `collab`.
 - **Nothing reads another's tables:** a subject reference such as `sales:deal:…` is stored as a string and resolved by its own module; Workbench resolves drafts' records through each module's routes.

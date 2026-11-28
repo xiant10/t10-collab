@@ -270,7 +270,7 @@ paths:
       - {name: type, in: path, required: true, schema: {type: string, enum: [work_item, list, comment, offer]}}
     post:
       summary: Search one object type under collab's access policy
-      description: The filter, sort, limit and cursor are the contract's. relation filters a work item by the caller's tie to it, such as owner.
+      description: The filter, q, sort, limit and cursor are the contract's, and the answer's total counts every match in the caller's scope, up to 1,000. relation filters a work item by the caller's tie to it, such as owner, and about by the record it's about. q finds text in a work item's title and description, or a list's name. Each object's titles name the people, lists and tasks its references point at.
       operationId: searchObjects
       requestBody: {$ref: "#/components/requestBodies/Ontology"}
       responses:

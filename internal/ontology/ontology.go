@@ -6,13 +6,18 @@ package ontology
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"slices"
+	"strings"
+	"sync"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	onto "github.com/xiant10/t10-modkit/ontology"
 	"github.com/xiant10/t10-modkit/ontology/proposals"
 	"github.com/xiant10/t10-modkit/ontology/undo"
+	"github.com/xiant10/t10-modkit/people"
 
 	"t10-collab/internal/offers"
 	"t10-collab/internal/policy"
@@ -21,7 +26,7 @@ import (
 )
 
 // Version is the core's version, raised whenever the core changes.
-const Version = 1
+const Version = 2
 
 // schema holds the drafts and undo entries, beside collab's own tables: the
 // db package migrates them.
@@ -33,18 +38,22 @@ type Deps struct {
 	Items  *workitems.Service
 	Offers *offers.Service
 	Types  *types.Store
+	// Member reads a member of a tenant, for the names of auth:user references.
+	// Optional: without it they go unnamed.
+	Member func(ctx context.Context, tenantID, userID string) (people.Member, error)
 }
 
 // Ontology is collab's registry and what it reads.
 type Ontology struct {
-	d   Deps
-	reg *onto.Registry[policy.Caller]
+	d     Deps
+	reg   *onto.Registry[policy.Caller]
+	names *nameCache
 }
 
 // New declares collab's ontology. authenticate reads a request's caller, and
 // errors maps collab's errors to the contract's, as the routes answer them.
 func New(d Deps, authenticate func(*http.Request) (policy.Caller, onto.Token, error), errors func(error) error) *Ontology {
-	o := &Ontology{d: d}
+	o := &Ontology{d: d, names: &nameCache{at: map[string]cachedName{}}}
 	o.reg = onto.New(onto.Options[policy.Caller]{
 		Module: "collab", Prefix: "work", Version: Version,
 		Authenticate: authenticate,
@@ -57,6 +66,7 @@ func New(d Deps, authenticate func(*http.Request) (policy.Caller, onto.Token, er
 		Proposals: proposals.Postgres{Pool: d.Pool, Schema: schema},
 		Undo:      undo.Postgres{Pool: d.Pool, Schema: schema},
 		Errors:    errors,
+		Titles:    o.titles,
 	})
 	o.declareItems()
 	o.declareLists()
@@ -97,7 +107,7 @@ func (o *Ontology) tenant(ctx context.Context, c policy.Caller) (onto.Tenant, er
 			}
 		}
 		for key, f := range t.Fields.Properties {
-			p := onto.Property{Type: fieldKind(f), Name: f.Title}
+			p := onto.Property{Type: fieldKind(f), Name: f.Title, Description: f.Title, Variant: t.ID}
 			if p.Name == "" {
 				p.Name = key
 			}
@@ -121,4 +131,58 @@ func (o *Ontology) tenant(ctx context.Context, c policy.Caller) (onto.Tenant, er
 		out.ActionTypes = map[string]onto.TenantAction{"work_item.move": {Values: map[string][]string{"move": moves}}}
 	}
 	return out, nil
+}
+
+// nameTTL is how long a member's name is reused for titles.
+const nameTTL = 60 * time.Second
+
+type cachedName struct {
+	name  string
+	found bool
+	until time.Time
+}
+
+// nameCache keeps members' names briefly, so a page of answers reads each
+// member at most once a minute.
+type nameCache struct {
+	mu sync.Mutex
+	at map[string]cachedName
+}
+
+// titles names the auth:user references in answers: members of the caller's
+// tenant, with their display names. Someone no longer in the tenant, or a
+// read that fails, goes unnamed.
+func (o *Ontology) titles(ctx context.Context, c policy.Caller, refs []string) map[string]string {
+	out := map[string]string{}
+	if o.d.Member == nil {
+		return out
+	}
+	now := time.Now()
+	for _, ref := range refs {
+		user, ok := strings.CutPrefix(ref, "auth:user:")
+		if !ok {
+			continue
+		}
+		key := c.TenantID + "/" + user
+		o.names.mu.Lock()
+		hit, cached := o.names.at[key]
+		o.names.mu.Unlock()
+		if !cached || now.After(hit.until) {
+			m, err := o.d.Member(ctx, c.TenantID, user)
+			if err != nil && !errors.Is(err, people.ErrNotFound) {
+				continue
+			}
+			hit = cachedName{name: m.DisplayName, found: err == nil && m.Active(), until: now.Add(nameTTL)}
+			o.names.mu.Lock()
+			if len(o.names.at) > 10_000 {
+				o.names.at = map[string]cachedName{}
+			}
+			o.names.at[key] = hit
+			o.names.mu.Unlock()
+		}
+		if hit.found && hit.name != "" {
+			out[ref] = hit.name
+		}
+	}
+	return out
 }

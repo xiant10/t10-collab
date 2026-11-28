@@ -1,6 +1,6 @@
 {
   "module": "collab",
-  "version": 1,
+  "version": 2,
   "object_types": {
     "comment": {
       "label": "Comment",
@@ -64,7 +64,8 @@
             "owner",
             "member"
           ],
-          "derived": true
+          "derived": true,
+          "description": "The user's role on the list: an owner manages it and its members; a member works on its tasks."
         }
       },
       "links": {
@@ -80,7 +81,10 @@
           "name": "Members",
           "name_zh": "成员"
         }
-      }
+      },
+      "text_search": [
+        "name"
+      ]
     },
     "offer": {
       "label": "Hand-off",
@@ -113,7 +117,8 @@
           "values": [
             "transfer",
             "share"
-          ]
+          ],
+          "description": "transfer hands the task over to the recipient; share adds them beside the owners."
         },
         "note": {
           "type": "text",
@@ -136,7 +141,8 @@
             "declined",
             "withdrawn",
             "voided"
-          ]
+          ],
+          "description": "pending waits for the recipient; assigned went down the reporting line with no answer needed; the rest are how it ended."
         },
         "to": {
           "type": "ref",
@@ -157,6 +163,13 @@
         "t10:Commentable"
       ],
       "properties": {
+        "about": {
+          "type": "ref",
+          "name": "About",
+          "name_zh": "关于",
+          "to": "*",
+          "description": "The record the item is about, in any module, such as a deal. Search it with eq to find the items about a record."
+        },
         "comment_count": {
           "type": "integer",
           "name": "Comments",
@@ -188,7 +201,8 @@
           "type": "boolean",
           "name": "Due in a day",
           "name_zh": "一天内到期",
-          "derived": true
+          "derived": true,
+          "description": "true when the item is still to do or doing and its deadline is within the next 24 hours."
         },
         "list": {
           "type": "ref",
@@ -200,13 +214,15 @@
           "type": "boolean",
           "name": "Overdue",
           "name_zh": "已逾期",
-          "derived": true
+          "derived": true,
+          "description": "true when the item is still to do or doing and its deadline has passed."
         },
         "pending_offers": {
           "type": "integer",
           "name": "Offers waiting",
           "name_zh": "待接收",
-          "derived": true
+          "derived": true,
+          "description": "How many offers of the item wait for someone to accept or decline."
         },
         "priority": {
           "type": "enum",
@@ -230,12 +246,14 @@
             "list_member",
             "manager"
           ],
-          "derived": true
+          "derived": true,
+          "description": "The user's own tie to the item: owner, creator, collaborator, recipient of an offer, list member, or manager of its owner. Filter on it for my tasks."
         },
         "state": {
           "type": "enum",
           "name": "State",
-          "name_zh": "阶段"
+          "name_zh": "阶段",
+          "description": "The step an item of a module's type is at, moved with work_item.move. Empty for a plain task, which has status instead."
         },
         "status": {
           "type": "enum",
@@ -246,12 +264,14 @@
             "doing",
             "done",
             "cancelled"
-          ]
+          ],
+          "description": "A plain task's progress. An item of a module's type moves through its state instead, with work_item.move."
         },
         "subject": {
           "type": "string",
-          "name": "About",
-          "name_zh": "关于"
+          "name": "About (text)",
+          "name_zh": "关于",
+          "description": "The same reference as about, as text. Search about instead."
         },
         "title": {
           "type": "string",
@@ -264,7 +284,8 @@
           "name_zh": "类型",
           "values": [
             "collab.task"
-          ]
+          ],
+          "description": "collab.task for a plain task, or a module's item type, such as a help request; its own fields carry it as their variant."
         },
         "updated_at": {
           "type": "timestamp",
@@ -275,7 +296,8 @@
           "type": "integer",
           "name": "Agents working on it",
           "name_zh": "处理中的智能体",
-          "derived": true
+          "derived": true,
+          "description": "How many agent teammates were told about the item in the last 15 minutes and haven't acted yet."
         }
       },
       "links": {
@@ -303,7 +325,12 @@
           "name": "Owners",
           "name_zh": "负责人"
         }
-      }
+      },
+      "text_search": [
+        "title",
+        "description"
+      ],
+      "variant_by": "type"
     }
   },
   "action_types": {
@@ -338,7 +365,8 @@
         "due": {
           "type": "timestamp",
           "name": "Due",
-          "name_zh": "截止时间"
+          "name_zh": "截止时间",
+          "description": "Sets the task's deadline."
         },
         "priority": {
           "type": "enum",
@@ -353,7 +381,8 @@
         "subject": {
           "type": "string",
           "name": "About",
-          "name_zh": "关于"
+          "name_zh": "关于",
+          "description": "A reference to the record the task is about, such as a deal; it becomes the task's about."
         },
         "title": {
           "type": "string",
@@ -377,7 +406,8 @@
         "clear_deadline": {
           "type": "boolean",
           "name": "No due date",
-          "name_zh": "取消截止时间"
+          "name_zh": "取消截止时间",
+          "description": "true removes the task's deadline; don't give due with it."
         },
         "description": {
           "type": "text",
@@ -387,7 +417,8 @@
         "due": {
           "type": "timestamp",
           "name": "Due",
-          "name_zh": "截止时间"
+          "name_zh": "截止时间",
+          "description": "Sets the task's deadline."
         },
         "priority": {
           "type": "enum",
@@ -457,6 +488,7 @@
           "name": "Step",
           "name_zh": "步骤",
           "required": true,
+          "description": "One of the steps the item's type allows; whether it's open now is in the item's actions.",
           "label": true
         },
         "note": {
@@ -483,7 +515,8 @@
           "values": [
             "transfer",
             "share"
-          ]
+          ],
+          "description": "transfer hands the task over; share adds the colleague beside the user."
         },
         "note": {
           "type": "text",
@@ -495,7 +528,8 @@
           "name": "To",
           "name_zh": "转给",
           "to": "auth:user",
-          "required": true
+          "required": true,
+          "description": "The colleague to send it to, an auth:user reference from work_people."
         }
       },
       "permission": "work:send",

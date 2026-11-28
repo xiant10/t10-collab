@@ -175,9 +175,12 @@ A result's text is JSON inside one `<module_record>` tag, which marks it as data
 | Tool | Action | Arguments | Does |
 | --- | --- | --- | --- |
 | `work_describe` | `work:read` | none | The [ontology](ontology.md): object types, properties, actions and their tiers, with the tenant's item types |
-| `work_search` | `work:read` | `type`, `filter?`, `sort?`, `limit?`, `cursor?` | Search tasks, lists, comments or offers. "My overdue tasks" is `relation eq owner` and `deadline lt` now |
-| `work_get` | `work:read` | `ref`, `sources?` | One object, with the actions on it and whether each is allowed now |
+| `work_search` | `work:read` | `type`, `filter?`, `q?`, `sort?`, `limit?`, `cursor?` | Search tasks, lists, comments or offers, with `total` counting every match. "My overdue tasks" is `relation eq owner` and `overdue eq true`; "the tasks about this deal" is `about eq` its reference; `q` finds text in titles and descriptions |
+| `work_get` | `work:read` | `ref`, `sources?` | One object, with `titles` naming the people, lists and tasks it points at, each link's total and first 5 objects, and the actions on it and whether each is allowed now |
+| `work_links` | `work:read` | `ref`, `link`, `limit?`, `cursor?` | Page one link of an object, such as a task's comments or owners |
 | `work_propose` | `work:propose` | `action`, `object?`, `params` | Draft an action for the person to confirm in Workbench |
+| `work_activity` | `work:read` | none | The person's drafts still waiting, and what assistants did for them in the last 7 days, with undo IDs while they last |
+| `work_withdraw` | `work:propose`, and `work:act` to undo | `undo_id` or `proposal_id` | Take back what an assistant did: undo a task it made through `work_act`, or drop a draft. Never what the person did themselves |
 | `work_act` | `work:act`, and `work:apply` for a propose action | `action`, `object?`, `revision?`, `params`, `request_id` | Take an action with no draft: `work_item.create`, which the person can undo for a day, and, when the person let their assistant act without asking (`work:apply`), any action `work_describe` marks `agent_applies` |
 | `work_people` | `work:read` | `q?` or `ids?`, paging | Find colleagues, or name user IDs |
 | `work_history` | `work:read` | `id`, paging | History, oldest first |
