@@ -338,7 +338,7 @@ export async function runSuite(base: string, config: Config, log: (line: string)
 	const mcpPath = config.mcp ?? "/mcp";
 	const prefix: string = manifest?.action_prefix ?? descriptor?.module;
 	let rpcID = 0;
-	type ToolAnswer = { status: number; error?: string; data?: Json; text: string };
+	type ToolAnswer = { status: number; error?: string; data?: Json; text: string; structured?: Json };
 	const listTools = async (token?: string): Promise<Json[]> => {
 		const a = await call("POST", mcpPath, token, { jsonrpc: "2.0", id: ++rpcID, method: "tools/list" });
 		must(a.status === 200 && Array.isArray(a.body?.result?.tools), `tools/list answered ${a.status} ${a.text.slice(0, 200)}`);
@@ -351,15 +351,16 @@ export async function runSuite(base: string, config: Config, log: (line: string)
 		const result = a.body?.result;
 		const text: string = result?.content?.[0]?.text ?? "";
 		if (result?.isError) return { status: 200, error: text.split(/[:\s]/)[0], text };
+		const structured = result?.structuredContent;
 		const m = text.match(/^<module_record module="([a-z][a-z0-9_]*)">\n([\s\S]*)\n<\/module_record>$/);
-		if (!m) return { status: 200, text };
+		if (!m) return { status: 200, text, structured };
 		let data: Json;
 		try {
 			data = JSON.parse(m[2]);
 		} catch {
-			return { status: 200, text };
+			return { status: 200, text, structured };
 		}
-		return { status: 200, data, text };
+		return { status: 200, data, text, structured };
 	};
 	const toolData = async (name: string, args: Json, token = agent): Promise<Json> => {
 		const a = await tool(name, args, token);
@@ -414,6 +415,8 @@ export async function runSuite(base: string, config: Config, log: (line: string)
 	await check("tool results are marked as data", async () => {
 		const a = await tool(`${prefix}_get`, { ref: config.visible });
 		must(a.data !== undefined && a.data.ref === config.visible, `${prefix}_get answered outside <module_record>: ${a.text.slice(0, 200)}`);
+		// A client such as Claude Code shows structuredContent to the agent in place of the text, so the record is all there is.
+		must(a.structured === undefined, `${prefix}_get answered with structuredContent, which a client shows instead of the record: ${String(JSON.stringify(a.structured)).slice(0, 200)}`);
 	});
 
 	const visibleLinks = Object.keys(descriptor?.object_types?.[split(config.visible).type]?.links ?? {});
@@ -662,6 +665,7 @@ const breaks: Record<string, string> = {
 	"agent-filter": "agents can't filter or sort on a sensitive property",
 	"agent-grant": "each tool needs its grant action",
 	"agent-data": "tool results are marked as data",
+	"agent-structured": "tool results are marked as data",
 	"agent-applies": "describe marks the actions this agent may apply",
 	"agent-apply": "agents apply a propose action only with <prefix>:apply",
 	"agent-apply-never": "agents never apply an action whose tier is never",
