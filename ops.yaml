@@ -1,0 +1,12 @@
+# Where to look when t10-collab misbehaves: read by the t10-ops add-on.
+workloads:
+  - name: t10-collab
+    summary: The work module - tasks, lists, comments and offers - with its MCP tools for agents.
+    optional: true
+    port: 18040
+    listen: COLLAB_LISTEN_ADDR
+    health: {live: /healthz, ready: /readyz}
+    logs: {format: text, ids: [request_id, trace_id, tenant_id]}
+    depends_on: [auth-server, postgres]
+    profiles: [light, standard, full]
+    settings: [DATABASE_URL, AUTH_ISSUER, AUTH_URL, AUTH_CLIENT_SECRET, AUTOMATIONS_URL]
