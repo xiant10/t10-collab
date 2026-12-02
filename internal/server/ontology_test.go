@@ -428,7 +428,7 @@ func TestAnAssistantsTaskCanBeUndone(t *testing.T) {
 			h.want("ada", "PUT", "/v1/work-items/"+id+"/collaborators/bob", nil, http.StatusNoContent)
 		},
 		"listed": func(id string) {
-			h.want("ada", "PUT", "/v1/work-items/"+id+"/list", map[string]any{"list_id": h.list("ada")}, http.StatusOK)
+			h.want("ada", "PUT", "/v1/work-items/"+id+"/list", map[string]any{"work_group_id": h.list("ada")}, http.StatusOK)
 		},
 	} {
 		status, out := h.apply("ada", "work_item.create", map[string]any{"params": map[string]any{"title": name}}, "key-"+name)

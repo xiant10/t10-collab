@@ -8,7 +8,7 @@ summary: "How t10-collab's code works and how to change it safely."
 
 # Developing t10-collab
 
-How the code works and how to change it safely. [`design.md`](design.md) is the design as built and why, [`workflows.md`](workflows.md) covers list workflows, [`../README.md`](../README.md) has the departures from the first design, the agent tools and the package list, [`api.md`](api.md) is the API reference, and [`openapi.yaml`](openapi.yaml) its machine-readable spec.
+How the code works and how to change it safely. [`design.md`](design.md) is the design as built and why, [`workflows.md`](workflows.md) covers work group workflows, [`../README.md`](../README.md) has the departures from the first design, the agent tools and the package list, [`api.md`](api.md) is the API reference, and [`openapi.yaml`](openapi.yaml) its machine-readable spec.
 
 ## In one paragraph
 
@@ -27,10 +27,10 @@ How the code works and how to change it safely. [`design.md`](design.md) is the 
 | `internal/ontology` | The ontology: objects over the services' reads, actions over their writes ([ontology.md](ontology.md)) |
 | `internal/types` | Item types modules declare: definitions, field checks, the store. See [`types.md`](types.md) |
 | `internal/offers` | Sends, accepts, declines, withdrawals, the agent-loop redirect, and workflow moves (`workflow.go`) |
-| `internal/lists` | Shared lists, members, unit links, workflows and stage holders |
+| `internal/workgroups` | Work groups, members, unit links, workflows and stage holders |
 | `internal/activity` | `Record` (event, notifications and outbox rows in one call), item history, the notification feed, agent hop counts |
 | `internal/events` | The outbox poster to `t10-automations` |
-| `internal/sweep` | The 15-minute job: team-linked lists, and moving work away from members who left |
+| `internal/sweep` | The 15-minute job: team-linked work groups, and moving work away from members who left |
 | `internal/roles` | Who administers collab: tenant admins and holders of `work:admin` |
 | `internal/server` | HTTP routes (`server.go`) with the action each needs, and the agent tools (`mcp.go`) |
 | `third_party/t10-modkit` | Org reads (`people`), IDs and paging, as a source snapshot until modkit is released |
@@ -38,7 +38,7 @@ How the code works and how to change it safely. [`design.md`](design.md) is the 
 
 ## How a request flows
 
-**A person.** `guard` verifies the bearer token and refuses one an agent holds. The handler builds a `policy.Caller` from the token, never from the request. It calls a service (`workitems`, `offers`, `lists`), which opens a transaction, reads the item with the caller's relation (`Relation`: creator, owner, collaborator, recipient, list member), checks `policy`, changes rows, and calls `activity.Record` before committing. `classify` turns service errors into statuses. An item the caller can't see answers `404`, the same as a missing one; an item they can see but can't change answers `403`.
+**A person.** `guard` verifies the bearer token and refuses one an agent holds. The handler builds a `policy.Caller` from the token, never from the request. It calls a service (`workitems`, `offers`, `lists`), which opens a transaction, reads the item with the caller's relation (`Relation`: creator, owner, collaborator, recipient, work group member), checks `policy`, changes rows, and calls `activity.Record` before committing. `classify` turns service errors into statuses. An item the caller can't see answers `404`, the same as a missing one; an item they can see but can't change answers `403`.
 
 **An agent.** `POST /mcp` speaks JSON-RPC. `tools/list` needs no token, because a harness lists tools at startup. `tools/call` verifies a delegated token and refuses:
 

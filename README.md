@@ -16,7 +16,7 @@ Multi-tenant task and work item collaboration service for the t10 platform.
 
 ## Status
 
-Built and in use. Workbench is its client, and agents reach it over MCP at `/mcp`. [`docs/design.md`](docs/design.md) describes it as built, [`docs/workflows.md`](docs/workflows.md) covers list workflows, [`docs/api.md`](docs/api.md) is the API reference for routes, agent tools and the events it posts, and [`docs/development.md`](docs/development.md) is for developers changing it.
+Built and in use. Workbench is its client, and agents reach it over MCP at `/mcp`. [`docs/design.md`](docs/design.md) describes it as built, [`docs/workflows.md`](docs/workflows.md) covers work group workflows, [`docs/api.md`](docs/api.md) is the API reference for routes, agent tools and the events it posts, and [`docs/development.md`](docs/development.md) is for developers changing it.
 
 ### Changes from the design
 
@@ -28,14 +28,14 @@ Built and in use. Workbench is its client, and agents reach it over MCP at `/mcp
 | Sends can't be retried safely | `send` takes an optional `client_ref` | A retry after an assignment would fail, because the sender no longer owns the item |
 | Reopening isn't limited | Moving out of `cancelled` needs the right to cancel | A collaborator could otherwise undo an owner's decision |
 | `priority` values aren't defined | `low`, `normal`, `high` | |
-| Unowned items are only reached by the last owner leaving | `POST /v1/work-items` also takes `unowned: true` with `list_id` | A shared backlog needs a way to start one |
-| Delete: creator | The creator can still delete an unowned list item | It's nobody else's work, and nobody could delete it otherwise |
+| Unowned items are only reached by the last owner leaving | `POST /v1/work-items` also takes `unowned: true` with `work_group_id` | A shared backlog needs a way to start one |
+| Delete: creator | The creator can still delete an unowned work group item | It's nobody else's work, and nobody could delete it otherwise |
 | A `departures` table records who was handled | No table. Each sweep works out what an item needs from its owners and offers | A record of who was handled stops retries, and skips anyone who's reinstated and leaves again |
 | A declined item stays with its sender, and offers never expire | Offers holding a departed owner's item expire after 14 days, and a successor's decline sends the item to the queue | The item could otherwise wait on someone who has left, forever |
 | The sweep offers an item to the creator even if an offer is pending | A live offer is left in place, and the sweep moves on only if it fails | One pending offer already fills the slot |
-| Suspended owners and departed list owners have no way out | They get the queue too, with `GET /v1/admin/departures/lists` and `POST /v1/admin/departures/lists/{id}/owner` | Their work could otherwise never be moved |
-| `GET /v1/lists/{id}` isn't listed | Added, with members | A client has no other way to read them |
-| Removing or demoting a list's last owner isn't covered | Refused with `409 last_list_owner` | A list with no owner can't be managed |
+| Suspended owners and departed work group owners have no way out | They get the queue too, with `GET /v1/admin/departures/work-groups` and `POST /v1/admin/departures/work-groups/{id}/owner` | Their work could otherwise never be moved |
+| `GET /v1/work-groups/{id}` isn't listed | Added, with members | A client has no other way to read them |
+| Removing or demoting a work group's last owner isn't covered | Refused with `409 last_list_owner` | A work group with no owner can't be managed |
 | Changing a link to another unit isn't covered | The old unit's members become `manual`, the same as clearing | Nobody loses access by surprise |
 | Agents get `work:send` and `work:delete` tools, outside default grants | An assistant acting for a person has no such tools; only an agent teammate, acting as itself, sends, accepts, declines, claims and advances | The design's open question recommended read and draft only for assistants. Fewer tools means less for injected text to reach |
 | Delegated tokens use the API like any caller | Routes still refuse them, and only `/mcp` takes them | One action can't tell `PUT /v1/admin/settings` from an ordinary write, so `work:write` would reach settings for an admin's agent |
@@ -53,7 +53,7 @@ go run ./cmd/testclient
 
 The auth stack has to include the prerequisite changes, and its setup has to have run once since, so that the `t10-collab` service account exists.
 
-`testclient` signs in with the auth service's dev password grant and walks through declining, accepting, assigning, notifications, lists, unit links, manager visibility and tenant isolation.
+`testclient` signs in with the auth service's dev password grant and walks through declining, accepting, assigning, notifications, work groups, unit links, manager visibility and tenant isolation.
 
 ## Agents
 
@@ -97,10 +97,10 @@ Tests need a throwaway Postgres, because they drop the `collab` schema. `make te
 | --- | --- |
 | `internal/workitems` | Items, status, owners, collaborators, comments |
 | `internal/types` | Item types modules declare, see [`docs/types.md`](docs/types.md) |
-| `internal/ontology` | The ontology over tasks, lists, comments and offers, see [`docs/ontology.md`](docs/ontology.md) |
+| `internal/ontology` | The ontology over tasks, work groups, comments and offers, see [`docs/ontology.md`](docs/ontology.md) |
 | `internal/offers` | Sending, accepting, declining, withdrawing |
-| `internal/lists` | Shared lists, their members and their unit links |
-| `internal/sweep` | The 15-minute job: team-linked lists, and moving work from people who leave |
+| `internal/workgroups` | Work groups, their members and their unit links |
+| `internal/sweep` | The 15-minute job: team-linked work groups, and moving work from people who leave |
 | `internal/policy` | Every access rule, tenant settings, and the SQL filter for "items this user can see" |
 | `internal/activity` | Item history and in-app notifications |
 | `internal/roles` | Who administers collab: tenant admins, and holders of `work:admin` from `auth-server` |

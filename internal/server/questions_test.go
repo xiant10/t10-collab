@@ -133,7 +133,7 @@ func TestAPersonAsksAndAnswersOnTheRoutes(t *testing.T) {
 func TestAskingAnAgentFollowsItsIntake(t *testing.T) {
 	h := newHarness(t)
 	h.deliveryTeam(3)
-	// bob, outside the list, owns an item acc_test can read.
+	// bob, outside the work group, owns an item acc_test can read.
 	item := h.item("bob")
 	h.want("bob", "PUT", "/v1/work-items/"+item+"/collaborators/acc_test", nil, http.StatusNoContent)
 	h.wantError("bob", "POST", "/v1/work-items/"+item+"/questions", map[string]any{"to": "acc_test", "question": "Can you test this?"},
@@ -302,8 +302,8 @@ func TestAQuestionNobodyAnswersGoesToAPerson(t *testing.T) {
 
 	// Off a workflow: an agent's question to a person goes to the agent's
 	// manager after a day.
-	h.want("carol", "PUT", "/v1/lists/"+list+"/members/dan", map[string]any{"role": "member"}, http.StatusNoContent)
-	loose := call(t, mcp, "teammate:acc_lead", "work_create", map[string]any{"title": "Follow-up", "list_id": list}).data["id"].(string)
+	h.want("carol", "PUT", "/v1/work-groups/"+list+"/members/dan", map[string]any{"role": "member"}, http.StatusNoContent)
+	loose := call(t, mcp, "teammate:acc_lead", "work_create", map[string]any{"title": "Follow-up", "work_group_id": list}).data["id"].(string)
 	p := mustAsk(t, mcp, "acc_lead", loose, "dan", "Is this still needed?")
 	h.age(p, "23 hours")
 	h.sweep()
@@ -337,15 +337,15 @@ func TestATenantSetsTheWaits(t *testing.T) {
 func TestWhenTheOneAskedLeaves(t *testing.T) {
 	h := newHarness(t)
 	list, mcp, item := h.atReview()
-	h.want("carol", "PUT", "/v1/lists/"+list+"/members/ada", map[string]any{"role": "member"}, http.StatusNoContent)
+	h.want("carol", "PUT", "/v1/work-groups/"+list+"/members/ada", map[string]any{"role": "member"}, http.StatusNoContent)
 	q := mustAsk(t, mcp, "acc_close", item, "ada", "Who owns refunds?")
-	h.want("carol", "DELETE", "/v1/lists/"+list+"/members/ada", nil, http.StatusNoContent)
+	h.want("carol", "DELETE", "/v1/work-groups/"+list+"/members/ada", nil, http.StatusNoContent)
 	if got := questionState(h, "carol", item, q); got["to"] != "carol" || got["first_to"] != "ada" {
 		t.Errorf("after ada left the list = %v", got)
 	}
 
 	// One who leaves the organization: the sweep re-addresses it at once.
-	h.want("carol", "PUT", "/v1/lists/"+list+"/members/dan", map[string]any{"role": "member"}, http.StatusNoContent)
+	h.want("carol", "PUT", "/v1/work-groups/"+list+"/members/dan", map[string]any{"role": "member"}, http.StatusNoContent)
 	other := h.started(list)
 	mustAdvance(t, mcp, "acc_lead", other, "pass", "built", built)
 	d := mustAsk(t, mcp, "acc_close", other, "dan", "Is this right?")

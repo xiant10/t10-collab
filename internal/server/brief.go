@@ -7,11 +7,11 @@ import (
 
 	"github.com/xiant10/t10-modkit/people"
 
-	"t10-collab/internal/lists"
 	"t10-collab/internal/offers"
 	"t10-collab/internal/policy"
 	"t10-collab/internal/questions"
 	"t10-collab/internal/types"
+	"t10-collab/internal/workgroups"
 	"t10-collab/internal/workitems"
 )
 
@@ -56,10 +56,10 @@ func words(text, by string) *Words {
 // Brief is what a holder reads to start: one bounded read whose size doesn't
 // grow with the item's history. See docs/workflows.md.
 type Brief struct {
-	About string     `json:"about"`
-	Item  briefItem  `json:"item"`
-	List  *briefList `json:"list,omitempty"`
-	// Stage is where the item stands on its list's workflow, nil off it.
+	About     string          `json:"about"`
+	Item      briefItem       `json:"item"`
+	WorkGroup *briefWorkGroup `json:"work_group,omitempty"`
+	// Stage is where the item stands on its work group's workflow, nil off it.
 	Stage *briefStage `json:"stage,omitempty"`
 	// Handoff is the move that brought the item to its stage.
 	Handoff *briefHandoff `json:"handoff,omitempty"`
@@ -88,7 +88,7 @@ type briefItem struct {
 	Version     int              `json:"version"`
 }
 
-type briefList struct {
+type briefWorkGroup struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
 	Charter *Words `json:"charter,omitempty"`
@@ -170,7 +170,7 @@ type briefCommentPage struct {
 	Earlier int `json:"earlier"`
 }
 
-func handoffOf(h offers.Handoff, wf *lists.Workflow) briefHandoff {
+func handoffOf(h offers.Handoff, wf *workgroups.Workflow) briefHandoff {
 	out := briefHandoff{
 		ID: h.ID, FromStage: h.FromStage, ToStage: h.ToStage, Result: h.Result, Round: h.Round, By: h.By, ByKind: authorKind(h.By),
 		To: h.To, Note: h.Note, Output: h.Output, At: h.At,
@@ -202,21 +202,21 @@ func (s *Server) brief(ctx context.Context, c policy.Caller, id string) (Brief, 
 		},
 		Earlier: []briefHandoff{}, Questions: []briefQuestion{},
 	}
-	if item.ListID != "" {
-		list, err := s.Lists.Brief(ctx, c.TenantID, item.ListID)
+	if item.WorkGroupID != "" {
+		list, err := s.WorkGroups.Brief(ctx, c.TenantID, item.WorkGroupID)
 		if err != nil {
 			return Brief{}, err
 		}
-		b.List = &briefList{ID: list.ID, Name: list.Name}
+		b.WorkGroup = &briefWorkGroup{ID: list.ID, Name: list.Name}
 		if list.Charter != nil {
-			b.List.Charter = words(list.Charter.Text, list.Charter.By)
+			b.WorkGroup.Charter = words(list.Charter.Text, list.Charter.By)
 		}
 	}
 	place, err := s.Offers.PlaceOf(ctx, c.TenantID, item)
 	if err != nil {
 		return Brief{}, err
 	}
-	var wf *lists.Workflow
+	var wf *workgroups.Workflow
 	if place != nil {
 		wf = place.Workflow
 	}
@@ -360,10 +360,10 @@ func (s *Server) handleSetCharter(w http.ResponseWriter, r *http.Request, c poli
 		return
 	}
 	if req.Text == "" {
-		failure(w, r, lists.ErrInvalid)
+		failure(w, r, workgroups.ErrInvalid)
 		return
 	}
-	charter, err := s.Lists.SetCharter(r.Context(), c, r.PathValue("id"), req.Text)
+	charter, err := s.WorkGroups.SetCharter(r.Context(), c, r.PathValue("id"), req.Text)
 	if err != nil {
 		failure(w, r, err)
 		return
@@ -372,7 +372,7 @@ func (s *Server) handleSetCharter(w http.ResponseWriter, r *http.Request, c poli
 }
 
 func (s *Server) handleClearCharter(w http.ResponseWriter, r *http.Request, c policy.Caller) {
-	if _, err := s.Lists.SetCharter(r.Context(), c, r.PathValue("id"), ""); err != nil {
+	if _, err := s.WorkGroups.SetCharter(r.Context(), c, r.PathValue("id"), ""); err != nil {
 		failure(w, r, err)
 		return
 	}

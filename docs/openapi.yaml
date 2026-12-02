@@ -255,7 +255,7 @@ paths:
         default: {$ref: "#/components/responses/Error"}
   /v1/objects/{type}/{id}:
     parameters:
-      - {name: type, in: path, required: true, schema: {type: string, enum: [work_item, list, comment, offer]}}
+      - {name: type, in: path, required: true, schema: {type: string, enum: [work_item, work_group, comment, offer]}}
       - {$ref: "#/components/parameters/id"}
     get:
       summary: One object the caller may read, with the actions on it
@@ -267,10 +267,10 @@ paths:
         default: {$ref: "#/components/responses/Error"}
   /v1/objects/{type}/search:
     parameters:
-      - {name: type, in: path, required: true, schema: {type: string, enum: [work_item, list, comment, offer]}}
+      - {name: type, in: path, required: true, schema: {type: string, enum: [work_item, work_group, comment, offer]}}
     post:
       summary: Search one object type under collab's access policy
-      description: The filter, q, sort, limit and cursor are the contract's, and the answer's total counts every match in the caller's scope, up to 1,000. relation filters a work item by the caller's tie to it, such as owner, and about by the record it's about. q finds text in a work item's title and description, or a list's name. Each object's titles name the people, lists and tasks its references point at.
+      description: The filter, q, sort, limit and cursor are the contract's, and the answer's total counts every match in the caller's scope, up to 1,000. relation filters a work item by the caller's tie to it, such as owner, and about by the record it's about. q finds text in a work item's title and description, or a work group's name. Each object's titles name the people, lists and tasks its references point at.
       operationId: searchObjects
       requestBody: {$ref: "#/components/requestBodies/Ontology"}
       responses:
@@ -386,8 +386,8 @@ paths:
       summary: List the items the caller can see
       operationId: listWorkItems
       parameters:
-        - {name: view, in: query, schema: {type: string, enum: [owned, sent, collaborating, list, reports, claimable, asked]}, description: "reports is empty unless the tenant's manager_visibility allows it. claimable is open, unowned items on the caller's unarchived lists. asked is items with a question open to the caller"}
-        - {name: list, in: query, schema: {type: string}, description: Required with view=list}
+        - {name: view, in: query, schema: {type: string, enum: [owned, sent, collaborating, work_group, reports, claimable, asked]}, description: "reports is empty unless the tenant's manager_visibility allows it. claimable is open, unowned items on the caller's unarchived work groups. asked is items with a question open to the caller"}
+        - {name: work_group, in: query, schema: {type: string}, description: Required with view=work_group}
         - {name: status, in: query, schema: {type: string, enum: [todo, doing, done, cancelled, open]}, description: open is todo and doing}
         - {name: q, in: query, schema: {type: string, maxLength: 300}, description: Part of the title, ignoring case}
         - {name: due_from, in: query, schema: {type: string, format: date-time}, description: Due at or after this. Leaves out items with no due date}
@@ -550,17 +550,17 @@ paths:
     parameters:
       - {$ref: "#/components/parameters/id"}
     post:
-      summary: Claim an unowned list item
+      summary: Claim an unowned work group item
       operationId: claimWorkItem
       responses:
         "200": {$ref: "#/components/responses/Item"}
         default: {$ref: "#/components/responses/Error"}
-  /v1/work-items/{id}/list:
+  /v1/work-items/{id}/work-group:
     parameters:
       - {$ref: "#/components/parameters/id"}
     put:
-      summary: Put an item the caller owns on a shared list they're on, or take it off with an empty list_id
-      description: An item on a workflow leaves it. One put on a list whose workflow starts each new item starts at the first stage.
+      summary: Put an item the caller owns on a work group they're on, or take it off with an empty work_group_id
+      description: An item on a workflow leaves it. One put on a work group whose workflow starts each new item starts at the first stage.
       operationId: setWorkItemList
       requestBody:
         required: true
@@ -568,9 +568,9 @@ paths:
           application/json:
             schema:
               type: object
-              required: [list_id]
+              required: [work_group_id]
               properties:
-                list_id: {type: string}
+                work_group_id: {type: string}
       responses:
         "200": {$ref: "#/components/responses/Item"}
         default: {$ref: "#/components/responses/Error"}
@@ -695,7 +695,7 @@ paths:
     parameters:
       - {$ref: "#/components/parameters/id"}
     post:
-      summary: Finish the caller's stage of an item on its list's workflow
+      summary: Finish the caller's stage of an item on its work group's workflow
       description: pass moves it to the next stage's holder, or marks it done after the last stage; changes sends it back to the stage's on_changes stage, or to the workflow's lead past its rounds. A pass with to goes to a later stage over stages that may be skipped. See docs/workflows.md.
       operationId: advanceWorkItem
       requestBody:
@@ -728,7 +728,7 @@ paths:
       - {$ref: "#/components/parameters/id"}
     get:
       summary: List an item's hand-offs, oldest first
-      description: Each move along its list's workflow, as it was made, for whoever reads the item. See docs/workflows.md.
+      description: Each move along its work group's workflow, as it was made, for whoever reads the item. See docs/workflows.md.
       operationId: listHandoffs
       responses:
         "200":
@@ -745,7 +745,7 @@ paths:
       - {$ref: "#/components/parameters/id"}
     get:
       summary: What a holder reads to start
-      description: "The item, its list's charter, its stage with the guide and outputs a pass owes, where pass and changes take it, the hand-off that brought it to its stage (or, off a workflow, the offer that brought it to the caller), each earlier stage's latest output, the caller's open questions on it, and the comments since the caller last acted: the newest 20, with counts of the rest. Every member's text is marked with its author's ID and kind. See docs/workflows.md."
+      description: "The item, its work group's charter, its stage with the guide and outputs a pass owes, where pass and changes take it, the hand-off that brought it to its stage (or, off a workflow, the offer that brought it to the caller), each earlier stage's latest output, the caller's open questions on it, and the comments since the caller last acted: the newest 20, with counts of the rest. Every member's text is marked with its author's ID and kind. See docs/workflows.md."
       operationId: getBrief
       responses:
         "200":
@@ -819,8 +819,8 @@ paths:
     parameters:
       - {$ref: "#/components/parameters/id"}
     post:
-      summary: Start an item on its list's workflow, or put it at a stage
-      description: An owner of an item off the workflow may start it, and any list member may start an item nobody owns at the first stage; a list owner may put it at any stage. Its rounds start over.
+      summary: Start an item on its work group's workflow, or put it at a stage
+      description: An owner of an item off the workflow may start it, and any work group member may start an item nobody owns at the first stage; a work group owner may put it at any stage. Its rounds start over.
       operationId: putWorkItemAtStage
       requestBody:
         content:
@@ -886,9 +886,9 @@ paths:
       responses:
         "200": {$ref: "#/components/responses/Offer"}
         default: {$ref: "#/components/responses/Error"}
-  /v1/lists:
+  /v1/work-groups:
     get:
-      summary: The lists the caller is on
+      summary: The work groups the caller is on
       operationId: listLists
       parameters:
         - {name: archived, in: query, schema: {type: boolean, default: false}}
@@ -902,11 +902,11 @@ paths:
               schema:
                 type: object
                 properties:
-                  lists: {type: array, items: {$ref: "#/components/schemas/List"}}
+                  work_groups: {type: array, items: {$ref: "#/components/schemas/WorkGroup"}}
                   next_cursor: {type: string}
         default: {$ref: "#/components/responses/Error"}
     post:
-      summary: Create a list owned by the caller
+      summary: Create a work group owned by the caller
       operationId: createList
       requestBody:
         required: true
@@ -917,18 +917,18 @@ paths:
               required: [name]
               properties:
                 name: {type: string, maxLength: 200}
-                client_ref: {type: string, maxLength: 100, description: A retry with the same client_ref returns the list the first call made}
+                client_ref: {type: string, maxLength: 100, description: A retry with the same client_ref returns the work group the first call made}
       responses:
-        "201": {$ref: "#/components/responses/List"}
+        "201": {$ref: "#/components/responses/WorkGroup"}
         default: {$ref: "#/components/responses/Error"}
-  /v1/lists/{id}:
+  /v1/work-groups/{id}:
     parameters:
       - {$ref: "#/components/parameters/id"}
     get:
-      summary: Read a list and its members
+      summary: Read a work group and its members
       operationId: getList
       responses:
-        "200": {$ref: "#/components/responses/List"}
+        "200": {$ref: "#/components/responses/WorkGroup"}
         default: {$ref: "#/components/responses/Error"}
     patch:
       summary: Rename, archive, or set or clear a unit link
@@ -944,9 +944,9 @@ paths:
                 archived: {type: boolean}
                 org_unit_id: {type: string, description: Empty clears the link}
       responses:
-        "200": {$ref: "#/components/responses/List"}
+        "200": {$ref: "#/components/responses/WorkGroup"}
         default: {$ref: "#/components/responses/Error"}
-  /v1/lists/{id}/members/{user}:
+  /v1/work-groups/{id}/members/{user}:
     parameters:
       - {$ref: "#/components/parameters/id"}
       - {name: user, in: path, required: true, schema: {type: string}}
@@ -964,17 +964,17 @@ paths:
         "204": {description: Saved}
         default: {$ref: "#/components/responses/Error"}
     delete:
-      summary: Remove a member, as a list owner, or leave the list as yourself. An org member answers managed_by_unit
+      summary: Remove a member, as a work group owner, or leave the work group as yourself. An org member answers managed_by_unit
       operationId: removeListMember
       responses:
         "204": {description: Removed}
         default: {$ref: "#/components/responses/Error"}
-  /v1/lists/{id}/charter:
+  /v1/work-groups/{id}/charter:
     parameters:
       - {$ref: "#/components/parameters/id"}
     put:
-      summary: Set the list's charter, as a list owner
-      description: Its owners' conventions and definition of done, at most 8 KiB, served in every brief of its items. Recorded as list.charter_changed.
+      summary: Set the work group's charter, as a work group owner
+      description: Its owners' conventions and definition of done, at most 8 KiB, served in every brief of its items. Recorded as work_group.charter_changed.
       operationId: setListCharter
       requestBody:
         required: true
@@ -993,33 +993,33 @@ paths:
               schema: {$ref: "#/components/schemas/Charter"}
         default: {$ref: "#/components/responses/Error"}
     delete:
-      summary: Clear the list's charter, as a list owner
+      summary: Clear the work group's charter, as a work group owner
       operationId: clearListCharter
       responses:
         "204": {description: Cleared}
         default: {$ref: "#/components/responses/Error"}
-  /v1/lists/{id}/holding:
+  /v1/work-groups/{id}/holding:
     parameters:
       - {$ref: "#/components/parameters/id"}
     put:
-      summary: Agree to hold stages of the list's workflow, as a person who is a plain member
+      summary: Agree to hold stages of the work group's workflow, as a person who is a plain member
       description: Until they agree, moves pass them over. Owners and agent accounts need not agree.
       operationId: holdListStages
       responses:
         "204": {description: Agreed}
         default: {$ref: "#/components/responses/Error"}
     delete:
-      summary: No longer hold stages of the list's workflow; items held now stay
+      summary: No longer hold stages of the work group's workflow; items held now stay
       operationId: stopHoldingListStages
       responses:
         "204": {description: Stopped}
         default: {$ref: "#/components/responses/Error"}
-  /v1/lists/{id}/workflow:
+  /v1/work-groups/{id}/workflow:
     parameters:
       - {$ref: "#/components/parameters/id"}
     put:
-      summary: Set the list's workflow, as a list owner
-      description: Every holder must be on the list, and every agent holder take work from it; the lead is a list owner. Items at a stage left out leave the workflow and stay with their holders.
+      summary: Set the work group's workflow, as a work group owner
+      description: Every holder must be on the work group, and every agent holder take work from it; the lead is a work group owner. Items at a stage left out leave the workflow and stay with their holders.
       operationId: setListWorkflow
       requestBody:
         required: true
@@ -1032,7 +1032,7 @@ paths:
                 stages: {type: array, minItems: 1, maxItems: 12, items: {$ref: "#/components/schemas/Stage"}}
                 rounds: {type: integer, minimum: 1, maximum: 20, default: 3}
                 lead: {type: string, description: The caller when left out}
-                auto_start: {type: boolean, description: Start each new item on the list at the first stage}
+                auto_start: {type: boolean, description: Start each new item on the work group at the first stage}
       responses:
         "200":
           description: The workflow
@@ -1041,7 +1041,7 @@ paths:
               schema: {$ref: "#/components/schemas/Workflow"}
         default: {$ref: "#/components/responses/Error"}
     delete:
-      summary: Remove the list's workflow, as a list owner; its items stay with their holders
+      summary: Remove the work group's workflow, as a work group owner; its items stay with their holders
       operationId: removeListWorkflow
       responses:
         "204": {description: Removed}
@@ -1170,7 +1170,7 @@ paths:
         default: {$ref: "#/components/responses/Error"}
     put:
       summary: Replace who may offer work to an agent account, for a module admin
-      description: A unit takes work from members of the units beneath it too, and a list from its members. Each list must exist. Sends to the account that nobody here allows answer 403 not_accepting.
+      description: A unit takes work from members of the units beneath it too, and a work group from its members. Each work group must exist. Sends to the account that nobody here allows answer 403 not_accepting.
       operationId: putAgentIntake
       requestBody:
         required: true
@@ -1180,21 +1180,21 @@ paths:
       responses:
         "200": {$ref: "#/components/responses/Intake"}
         default: {$ref: "#/components/responses/Error"}
-  /v1/admin/intake-lists:
+  /v1/admin/intake-work-groups:
     get:
-      summary: Shared lists an agent account's intake can name, for a module admin
-      description: Every shared list in the tenant by name, open ones first, up to 500, including lists the admin isn't on. Names and IDs only, nothing of their items.
+      summary: Work groups an agent account's intake can name, for a module admin
+      description: Every work group in the tenant by name, open ones first, up to 500, including work groups the admin isn't on. Names and IDs only, nothing of their items.
       operationId: listIntakeLists
       responses:
         "200":
-          description: The lists
+          description: The work groups
           content:
             application/json:
               schema:
                 type: object
-                required: [lists]
+                required: [work_groups]
                 properties:
-                  lists:
+                  work_groups:
                     type: array
                     items:
                       type: object
@@ -1247,9 +1247,9 @@ paths:
                   title: {type: string}
                   owners: {type: array, items: {type: string}}
         default: {$ref: "#/components/responses/Error"}
-  /v1/admin/departures/lists:
+  /v1/admin/departures/work-groups:
     get:
-      summary: Lists nobody can manage, oldest first, for a module admin
+      summary: Work groups nobody can manage, oldest first, for a module admin
       operationId: listListQueue
       parameters:
         - {name: cursor, in: query, schema: {type: string}}
@@ -1262,12 +1262,12 @@ paths:
               schema:
                 type: object
                 properties:
-                  lists: {type: array, items: {$ref: "#/components/schemas/QueuedList"}}
+                  work_groups: {type: array, items: {$ref: "#/components/schemas/QueuedWorkGroup"}}
                   next_cursor: {type: string}
         default: {$ref: "#/components/responses/Error"}
-  /v1/admin/departures/lists/{id}/owner:
+  /v1/admin/departures/work-groups/{id}/owner:
     post:
-      summary: Give a queued list a new owner, for a module admin
+      summary: Give a queued work group a new owner, for a module admin
       description: Anything not in the queue answers 404.
       operationId: setListOwner
       parameters:
@@ -1304,11 +1304,11 @@ components:
       content:
         application/json:
           schema: {$ref: "#/components/schemas/Item"}
-    List:
-      description: The list
+    WorkGroup:
+      description: The work group
       content:
         application/json:
-          schema: {$ref: "#/components/schemas/List"}
+          schema: {$ref: "#/components/schemas/WorkGroup"}
     Intake:
       description: Who may offer work to an agent account
       content:
@@ -1346,7 +1346,7 @@ components:
         user_id: {type: string, readOnly: true}
         everyone: {type: boolean, description: Anyone in the tenant may offer it work}
         units: {type: array, maxItems: 50, items: {type: string}, description: Members of these org units and the units beneath them}
-        lists: {type: array, maxItems: 50, items: {type: string}, description: Members of these shared lists}
+        work_groups: {type: array, maxItems: 50, items: {type: string}, description: Members of these work groups}
     Status: {type: string, enum: [todo, doing, done, cancelled]}
     Priority: {type: string, enum: [low, normal, high]}
     NewItem:
@@ -1359,8 +1359,8 @@ components:
         due_at: {type: string, format: date-time}
         client_ref: {type: string, description: A retry with the same value returns the first item}
         send: {$ref: "#/components/schemas/Send"}
-        list_id: {type: string, description: Puts the item on a list the caller is on}
-        unowned: {type: boolean, description: Starts a list item with no owner}
+        work_group_id: {type: string, description: Puts the item on a work group the caller is on}
+        unowned: {type: boolean, description: Starts a work group item with no owner}
         type: {type: string, description: "A module's item type, <module>.<name>; collab.task when left out"}
         fields: {type: object, description: "The type's values, checked against it"}
         subject_ref: {type: string, maxLength: 300, description: "The record it's about, <module>:<type>:<id>, of a kind the type takes"}
@@ -1429,8 +1429,8 @@ components:
         to: {type: string}
         by:
           oneOf:
-            - {type: string, enum: [creator, owner, collaborator, recipient, list_member]}
-            - {type: array, items: {type: string, enum: [creator, owner, collaborator, recipient, list_member]}}
+            - {type: string, enum: [creator, owner, collaborator, recipient, work_group_member]}
+            - {type: array, items: {type: string, enum: [creator, owner, collaborator, recipient, work_group_member]}}
         requires: {type: array, items: {type: string}, description: Fields that must be filled, or payload keys that must be given}
         payload: {type: array, items: {type: string, enum: [reply, links]}}
         note: {type: string, enum: [required]}
@@ -1449,7 +1449,7 @@ components:
         - type: object
           properties:
             updated_at: {type: string, format: date-time}
-    List:
+    WorkGroup:
       type: object
       properties:
         id: {type: string}
@@ -1469,12 +1469,12 @@ components:
               holds: {type: boolean, description: A plain member who agreed to hold stages of the workflow}
         counts:
           type: object
-          description: Filled on the caller's page of lists
+          description: Filled on the caller's page of work groups
           properties:
             open: {type: integer, description: Items to do or in progress}
             unclaimed: {type: integer, description: Open items nobody owns}
             members: {type: integer}
-        has_workflow: {type: boolean, description: Filled on the caller's page of lists}
+        has_workflow: {type: boolean, description: Filled on the caller's page of work groups}
         workflow: {$ref: "#/components/schemas/Workflow"}
         charter: {$ref: "#/components/schemas/Charter"}
     Stage:
@@ -1483,7 +1483,7 @@ components:
       properties:
         id: {type: string, description: Kept across edits; left out for a new stage}
         name: {type: string, maxLength: 60}
-        holders: {type: array, minItems: 1, maxItems: 8, items: {type: string}, description: List members, people or agents; the item goes to the one that held it before, or else the one with the fewest open items on the list}
+        holders: {type: array, minItems: 1, maxItems: 8, items: {type: string}, description: Work group members, people or agents; the item goes to the one that held it before, or else the one with the fewest open items on the work group}
         holder: {type: string, description: The first of holders; on input, one holder when holders is left out}
         skip_when: {type: string, maxLength: 300, description: When the holder before may pass over this stage; not on the first stage}
         on_changes: {type: string, description: An earlier stage an item goes back to when its holder finds something}
@@ -1515,7 +1515,7 @@ components:
       properties:
         id: {type: string}
         item_id: {type: string}
-        list_id: {type: string}
+        work_group_id: {type: string}
         workflow_version: {type: integer}
         from_stage: {type: string}
         to_stage: {type: string, description: Empty when it left the workflow, as done or to the lead}
@@ -1546,7 +1546,7 @@ components:
     Workflow:
       type: object
       properties:
-        list_id: {type: string}
+        work_group_id: {type: string}
         version: {type: integer}
         stages: {type: array, items: {$ref: "#/components/schemas/Stage"}}
         rounds: {type: integer, description: How many times an item may go back before it goes to the lead}
@@ -1585,7 +1585,7 @@ components:
         owners: {type: array, items: {type: string}}
         reason: {type: string, enum: [no_successor, owner_suspended]}
         queued_at: {type: string, format: date-time}
-    QueuedList:
+    QueuedWorkGroup:
       type: object
       properties:
         id: {type: string}
@@ -1610,14 +1610,14 @@ components:
         priority: {$ref: "#/components/schemas/Priority"}
         due_at: {type: [string, "null"], format: date-time}
         creator_id: {type: string}
-        list_id: {type: string}
+        work_group_id: {type: string}
         version: {type: integer}
         owners: {type: array, items: {type: string}}
         collaborators: {type: array, items: {type: string}}
         created_at: {type: string, format: date-time}
         updated_at: {type: string, format: date-time}
         links: {type: array, items: {$ref: "#/components/schemas/Link"}}
-        stage: {type: string, description: Its stage on its list's workflow; left out off it}
+        stage: {type: string, description: Its stage on its work group's workflow; left out off it}
         rounds: {type: integer, description: Times it went back since it was started or put at a stage}
         type: {type: string, description: collab.task unless a module's}
         type_version: {type: integer, description: The type version it was last written under}
@@ -1627,7 +1627,7 @@ components:
         visibility: {type: string, enum: [team, participants], description: "participants: only its creator, owners and the recipient of a pending offer read it"}
         workflow:
           type: object
-          description: On a single read of an item on a list with a workflow
+          description: On a single read of an item on a work group with a workflow
           properties:
             workflow: {$ref: "#/components/schemas/Workflow"}
             stage: {oneOf: [{$ref: "#/components/schemas/Stage"}, {type: "null"}]}
@@ -1697,9 +1697,9 @@ components:
         - invalid_token
         - item_closed
         - invalid_unit
-        - last_list_owner
+        - last_work_group_owner
         - last_owner
-        - list_archived
+        - work_group_archived
         - too_many_links
         - managed_by_unit
         - not_accepting
@@ -1713,7 +1713,7 @@ components:
         - typed_item_not_on_workflow
         - type_default_missing
         - not_found
-        - not_on_list
+        - not_on_work_group
         - holder_not_accepting
         - not_on_workflow
         - no_way_back

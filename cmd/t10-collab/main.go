@@ -17,13 +17,13 @@ import (
 	"t10-collab/internal/config"
 	"t10-collab/internal/db"
 	"t10-collab/internal/events"
-	"t10-collab/internal/lists"
 	"t10-collab/internal/offers"
 	"t10-collab/internal/roles"
 	"t10-collab/internal/server"
 	"t10-collab/internal/sweep"
 	"t10-collab/internal/telemetry"
 	"t10-collab/internal/types"
+	"t10-collab/internal/workgroups"
 	"t10-collab/internal/workitems"
 	"t10-collab/verifier"
 )
@@ -89,7 +89,7 @@ func run() error {
 	items := workitems.NewService(pool, org)
 	api := server.New(server.Deps{
 		Pool: pool, Verifier: tokens, Org: org, Admins: roles.New(cfg.AuthURL, org.ServiceToken, org), Items: items, Types: types.NewStore(pool),
-		Offers: offers.NewService(pool, org, items), Lists: lists.NewService(pool, org), Activity: activity.NewService(pool),
+		Offers: offers.NewService(pool, org, items), WorkGroups: workgroups.NewService(pool, org), Activity: activity.NewService(pool),
 		Docs: docs,
 	})
 	go sweep.New(pool, org).Run(ctx)

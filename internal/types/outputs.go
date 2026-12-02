@@ -78,7 +78,7 @@ func (o Outputs) MarshalJSON() ([]byte, error) {
 // Empty reports that a stage owes nothing.
 func (o *Outputs) Empty() bool { return o == nil || len(o.Properties) == 0 }
 
-// Validate checks outputs as a list owner saves them, with the checks item
+// Validate checks outputs as a work group owner saves them, with the checks item
 // types' fields get, at most MaxOutputs of them, and link allowed.
 func (o *Outputs) Validate() error {
 	if len(o.Properties) > MaxOutputs {

@@ -11,9 +11,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	onto "github.com/xiant10/t10-modkit/ontology"
 
-	"t10-collab/internal/lists"
 	"t10-collab/internal/policy"
 	"t10-collab/internal/types"
+	"t10-collab/internal/workgroups"
 	"t10-collab/internal/workitems"
 )
 
@@ -60,14 +60,14 @@ func (o *Ontology) declareItems() {
 				Description: "collab.task for a plain task, or a module's item type, such as a help request; its own fields carry it as their variant."},
 			"state": {Type: onto.Enum, Name: "State", NameZh: "阶段",
 				Description: "The step an item of a module's type is at, moved with work_item.move. Empty for a plain task, which has status instead."},
-			"list": {Type: onto.Ref, To: "collab:list", Name: "List", NameZh: "清单"},
+			"work_group": {Type: onto.Ref, To: "collab:work_group", Name: "Work group", NameZh: "工作小组"},
 			"subject": {Type: onto.String, Name: "About (text)", NameZh: "关于",
 				Description: "The same reference as about, as text. Search about instead."},
 			"about": {Type: onto.Ref, To: onto.AnyType, Name: "About", NameZh: "关于",
 				Description: "The record the item is about, in any module, such as a deal. Search it with eq to find the items about a record."},
 			"creator": {Type: onto.Ref, To: "auth:user", Name: "Created by", NameZh: "创建人"},
 			"relation": {Type: onto.Enum, Name: "Your relation", NameZh: "你和它的关系", Values: policy.Ties, Derived: true,
-				Description: "The user's own tie to the item: owner, creator, collaborator, recipient of an offer, list member, or manager of its owner. Filter on it for my tasks."},
+				Description: "The user's own tie to the item: owner, creator, collaborator, recipient of an offer, work group member, or manager of its owner. Filter on it for my tasks."},
 			"pending_offers": {Type: onto.Integer, Name: "Offers waiting", NameZh: "待接收", Derived: true,
 				Description: "How many offers of the item wait for someone to accept or decline."},
 			"working": {Type: onto.Integer, Name: "Agents working on it", NameZh: "处理中的智能体", Derived: true,
@@ -132,7 +132,7 @@ func (o *Ontology) declareItems() {
 		View: func(_ context.Context, _ policy.Caller, r item) onto.Object {
 			p := map[string]any{
 				"title": r.Title, "description": r.Description, "status": r.Status, "priority": r.Priority,
-				"deadline": nil, "type": r.Type, "state": nil, "list": nil, "subject": nil, "creator": "auth:user:" + r.CreatorID,
+				"deadline": nil, "type": r.Type, "state": nil, "work_group": nil, "subject": nil, "creator": "auth:user:" + r.CreatorID,
 				"relation": r.relation(), "pending_offers": int64(r.PendingOffers), "working": int64(r.Working),
 				"comment_count": int64(r.Comments), "created_at": r.CreatedAt, "updated_at": r.UpdatedAt,
 			}
@@ -146,8 +146,8 @@ func (o *Ontology) declareItems() {
 			if r.State != "" {
 				p["state"] = r.State
 			}
-			if r.ListID != "" {
-				p["list"] = "collab:list:" + r.ListID
+			if r.WorkGroupID != "" {
+				p["work_group"] = "collab:work_group:" + r.WorkGroupID
 			}
 			p["about"] = nil
 			if r.SubjectRef != "" {
@@ -199,7 +199,7 @@ func (o *Ontology) itemColumns(ctx context.Context, c policy.Caller) (map[string
 		"deadline":       {expr: "i.due_at", sort: "COALESCE(i.due_at, 'infinity')", null: "'infinity'::timestamptz", kind: onto.Timestamp},
 		"type":           {expr: "i.type", kind: onto.Enum},
 		"state":          {expr: "i.state", sort: "COALESCE(i.state, '')", null: "''", kind: onto.Enum},
-		"list":           {expr: "('collab:list:' || i.list_id)", sort: "COALESCE(i.list_id, '')", null: "''", kind: onto.Ref, unsorted: true},
+		"work_group":     {expr: "('collab:work_group:' || i.work_group_id)", sort: "COALESCE(i.work_group_id, '')", null: "''", kind: onto.Ref, unsorted: true},
 		"subject":        {expr: "i.subject_ref", sort: "COALESCE(i.subject_ref, '')", null: "''", kind: onto.String},
 		"about":          {expr: "i.subject_ref", kind: onto.Ref, unsorted: true},
 		"creator":        {expr: "('auth:user:' || i.creator_id)", kind: onto.Ref, unsorted: true},
@@ -315,9 +315,9 @@ func (o *Ontology) followItem(ctx context.Context, c policy.Caller, r item, link
 	return out, nil
 }
 
-// list is a list the caller is a member of, with their role on it.
+// list is a work group the caller is a member of, with their role on it.
 type list struct {
-	lists.List
+	workgroups.WorkGroup
 	role string
 }
 
@@ -329,13 +329,13 @@ func (o *Ontology) declareLists() {
 		"created_at": {expr: "i.created_at", kind: onto.Timestamp},
 	}
 	onto.AddObject(o.reg, onto.ObjectType[policy.Caller, list]{
-		Name: "list", Label: "List", LabelZh: "清单", Title: "name",
-		Description: "A shared list of tasks that its members manage together, often a team's. A member can take any unowned task on it.",
+		Name: "work_group", Label: "Work group", LabelZh: "工作小组", Title: "name",
+		Description: "A work group: a shared set of tasks that its members, people and agent teammates, manage together. A member can take any unowned task in it.",
 		Properties: map[string]onto.Property{
 			"name":     {Type: onto.String, Name: "Name", NameZh: "名称"},
 			"archived": {Type: onto.Boolean, Name: "Archived", NameZh: "已归档"},
 			"role": {Type: onto.Enum, Name: "Your role", NameZh: "你的角色", Values: []string{"owner", "member"}, Derived: true,
-				Description: "The user's role on the list: an owner manages it and its members; a member works on its tasks."},
+				Description: "The user's role on the work group: an owner manages it and its members; a member works on its tasks."},
 			"created_at": {Type: onto.Timestamp, Name: "Created", NameZh: "创建时间"},
 		},
 		Links: map[string]onto.Link{
@@ -373,10 +373,10 @@ func (o *Ontology) declareLists() {
 			}}
 		},
 		Follow: func(ctx context.Context, c policy.Caller, r list, link string, p onto.Page) ([]onto.LinkRow, error) {
-			sql := `SELECT i.id FROM collab.work_items i WHERE i.tenant_id = $1 AND i.list_id = $2 AND i.deleted_at IS NULL AND i.id > $3
+			sql := `SELECT i.id FROM collab.work_items i WHERE i.tenant_id = $1 AND i.work_group_id = $2 AND i.deleted_at IS NULL AND i.id > $3
 				ORDER BY i.id LIMIT $4`
 			if link == "members" {
-				sql = `SELECT 'auth:user:' || user_id FROM collab.list_members WHERE tenant_id = $1 AND list_id = $2
+				sql = `SELECT 'auth:user:' || user_id FROM collab.work_group_members WHERE tenant_id = $1 AND work_group_id = $2
 					AND 'auth:user:' || user_id > $3 ORDER BY 1 LIMIT $4`
 			}
 			rows, err := o.d.Pool.Query(ctx, sql, c.TenantID, r.ID, p.After, p.Limit+1)
@@ -404,7 +404,7 @@ func (o *Ontology) declareLists() {
 func (o *Ontology) lists(ctx context.Context, c policy.Caller, filter, orderBy string, limit int, more ...any) ([]list, error) {
 	rows, err := o.d.Pool.Query(ctx, `WITH mine AS (
 			SELECT l.id, l.name, COALESCE(l.org_unit_id, '') AS org_unit_id, l.created_at, l.archived_at, m.role
-			FROM collab.lists l JOIN collab.list_members m ON m.tenant_id = l.tenant_id AND m.list_id = l.id AND m.user_id = $2
+			FROM collab.work_groups l JOIN collab.work_group_members m ON m.tenant_id = l.tenant_id AND m.work_group_id = l.id AND m.user_id = $2
 			WHERE l.tenant_id = $1)
 		SELECT id, name, org_unit_id, created_at, archived_at, role FROM mine i WHERE `+filter+" ORDER BY "+orderBy+" LIMIT $3",
 		append([]any{c.TenantID, c.UserID, limit}, more...)...)

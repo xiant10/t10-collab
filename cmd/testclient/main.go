@@ -163,14 +163,14 @@ func main() {
 		admin.want(http.StatusNoContent, "DELETE", "/v1/tenants/"+acme+"/units/"+unit, nil)
 	}()
 
-	list := member.want(http.StatusCreated, "POST", "/v1/lists", map[string]string{"name": "Testclient backlog"})
-	listURL := "/v1/lists/" + list["id"].(string)
+	list := member.want(http.StatusCreated, "POST", "/v1/work-groups", map[string]string{"name": "Testclient backlog"})
+	listURL := "/v1/work-groups/" + list["id"].(string)
 	member.want(http.StatusOK, "PATCH", listURL, map[string]string{"org_unit_id": unit})
 	peer.want(http.StatusOK, "GET", listURL, nil)
 	step("linking a real org unit added its member to the list")
 
 	backlog := member.want(http.StatusCreated, "POST", "/v1/work-items", map[string]any{
-		"title": "Pick me up", "list_id": list["id"], "unowned": true,
+		"title": "Pick me up", "work_group_id": list["id"], "unowned": true,
 	})
 	claimed := peer.want(http.StatusOK, "POST", "/v1/work-items/"+backlog["id"].(string)+"/claim", nil)
 	if !slices.Equal(owners(claimed), []string{peerID}) {

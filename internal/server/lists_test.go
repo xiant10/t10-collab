@@ -12,23 +12,23 @@ import (
 
 func (h *harness) list(user string, members ...string) string {
 	h.t.Helper()
-	id := h.want(user, "POST", "/v1/lists", map[string]string{"name": "Team"}, http.StatusCreated)["id"].(string)
+	id := h.want(user, "POST", "/v1/work-groups", map[string]string{"name": "Team"}, http.StatusCreated)["id"].(string)
 	for _, m := range members {
-		h.want(user, "PUT", "/v1/lists/"+id+"/members/"+m, nil, http.StatusNoContent)
+		h.want(user, "PUT", "/v1/work-groups/"+id+"/members/"+m, nil, http.StatusNoContent)
 	}
 	return id
 }
 
 func (h *harness) listItem(user, list string, unowned bool) string {
 	h.t.Helper()
-	body := map[string]any{"title": "Backlog", "list_id": list, "unowned": unowned}
+	body := map[string]any{"title": "Backlog", "work_group_id": list, "unowned": unowned}
 	return h.want(user, "POST", "/v1/work-items", body, http.StatusCreated)["id"].(string)
 }
 
 func (h *harness) members(reader, list string) map[string]string {
 	h.t.Helper()
 	out := map[string]string{}
-	for _, raw := range h.want(reader, "GET", "/v1/lists/"+list, nil, http.StatusOK)["members"].([]any) {
+	for _, raw := range h.want(reader, "GET", "/v1/work-groups/"+list, nil, http.StatusOK)["members"].([]any) {
 		m := raw.(map[string]any)
 		out[m["user_id"].(string)] = m["source"].(string)
 	}
@@ -64,28 +64,28 @@ func TestListMembersSeeAndEditEveryItem(t *testing.T) {
 	}
 	h.wantError("bob", "GET", "/v1/work-items?view=list", nil, http.StatusBadRequest, "invalid_request")
 
-	// Removal moves no items, and ends access that came only from the list.
-	h.want("ada", "DELETE", "/v1/lists/"+list+"/members/bob", nil, http.StatusNoContent)
+	// Removal moves no items, and ends access that came only from the work group.
+	h.want("ada", "DELETE", "/v1/work-groups/"+list+"/members/bob", nil, http.StatusNoContent)
 	h.wantError("bob", "GET", "/v1/work-items/"+item, nil, http.StatusNotFound, "not_found")
 }
 
 func TestOnlyMembersUseAList(t *testing.T) {
 	h := newHarness(t)
 	list := h.list("ada", "bob")
-	body := map[string]any{"title": "x", "list_id": list}
+	body := map[string]any{"title": "x", "work_group_id": list}
 	h.wantError("dan", "POST", "/v1/work-items", body, http.StatusNotFound, "not_found")
-	h.wantError("dan", "GET", "/v1/lists/"+list, nil, http.StatusNotFound, "not_found")
-	h.wantError("dan", "PATCH", "/v1/lists/"+list, map[string]string{"name": "x"}, http.StatusNotFound, "not_found")
-	h.wantError("bob", "PATCH", "/v1/lists/"+list, map[string]string{"name": "x"}, http.StatusForbidden, "forbidden")
-	h.wantError("bob", "PUT", "/v1/lists/"+list+"/members/dan", nil, http.StatusForbidden, "forbidden")
-	h.wantError("ada", "PUT", "/v1/lists/"+list+"/members/gus", nil, http.StatusUnprocessableEntity, "invalid_recipient")
+	h.wantError("dan", "GET", "/v1/work-groups/"+list, nil, http.StatusNotFound, "not_found")
+	h.wantError("dan", "PATCH", "/v1/work-groups/"+list, map[string]string{"name": "x"}, http.StatusNotFound, "not_found")
+	h.wantError("bob", "PATCH", "/v1/work-groups/"+list, map[string]string{"name": "x"}, http.StatusForbidden, "forbidden")
+	h.wantError("bob", "PUT", "/v1/work-groups/"+list+"/members/dan", nil, http.StatusForbidden, "forbidden")
+	h.wantError("ada", "PUT", "/v1/work-groups/"+list+"/members/gus", nil, http.StatusUnprocessableEntity, "invalid_recipient")
 	h.wantError("ada", "POST", "/v1/work-items", map[string]any{"title": "x", "unowned": true}, http.StatusBadRequest, "invalid_request")
 
-	if got, _ := h.request(globex+"/gus", "GET", "/v1/lists/"+list, nil); got != http.StatusNotFound {
+	if got, _ := h.request(globex+"/gus", "GET", "/v1/work-groups/"+list, nil); got != http.StatusNotFound {
 		t.Errorf("read a list across tenants: %d", got)
 	}
 	_, err := h.pool.Exec(context.Background(),
-		"INSERT INTO collab.work_items (tenant_id, id, title, creator_id, list_id) VALUES ($1, 'wi_x', 'x', 'gus', $2)", globex, list)
+		"INSERT INTO collab.work_items (tenant_id, id, title, creator_id, work_group_id) VALUES ($1, 'wi_x', 'x', 'gus', $2)", globex, list)
 	if err == nil {
 		t.Error("the database put an item on another tenant's list")
 	}
@@ -94,24 +94,24 @@ func TestOnlyMembersUseAList(t *testing.T) {
 func TestAListKeepsAnOwner(t *testing.T) {
 	h := newHarness(t)
 	list := h.list("ada", "bob")
-	h.wantError("ada", "DELETE", "/v1/lists/"+list+"/members/ada", nil, http.StatusConflict, "last_list_owner")
-	h.wantError("ada", "PUT", "/v1/lists/"+list+"/members/ada", map[string]string{"role": "member"}, http.StatusConflict, "last_list_owner")
-	h.want("ada", "PUT", "/v1/lists/"+list+"/members/bob", map[string]string{"role": "owner"}, http.StatusNoContent)
-	h.want("ada", "DELETE", "/v1/lists/"+list+"/members/ada", nil, http.StatusNoContent)
-	h.wantError("ada", "GET", "/v1/lists/"+list, nil, http.StatusNotFound, "not_found")
+	h.wantError("ada", "DELETE", "/v1/work-groups/"+list+"/members/ada", nil, http.StatusConflict, "last_work_group_owner")
+	h.wantError("ada", "PUT", "/v1/work-groups/"+list+"/members/ada", map[string]string{"role": "member"}, http.StatusConflict, "last_work_group_owner")
+	h.want("ada", "PUT", "/v1/work-groups/"+list+"/members/bob", map[string]string{"role": "owner"}, http.StatusNoContent)
+	h.want("ada", "DELETE", "/v1/work-groups/"+list+"/members/ada", nil, http.StatusNoContent)
+	h.wantError("ada", "GET", "/v1/work-groups/"+list, nil, http.StatusNotFound, "not_found")
 }
 
 func TestArchivedListTakesNoNewItems(t *testing.T) {
 	h := newHarness(t)
 	list := h.list("ada")
 	item := h.listItem("ada", list, false)
-	h.want("ada", "PATCH", "/v1/lists/"+list, map[string]any{"archived": true}, http.StatusOK)
-	h.wantError("ada", "POST", "/v1/work-items", map[string]any{"title": "x", "list_id": list}, http.StatusConflict, "list_archived")
+	h.want("ada", "PATCH", "/v1/work-groups/"+list, map[string]any{"archived": true}, http.StatusOK)
+	h.wantError("ada", "POST", "/v1/work-items", map[string]any{"title": "x", "work_group_id": list}, http.StatusConflict, "work_group_archived")
 	h.want("ada", "GET", "/v1/work-items/"+item, nil, http.StatusOK)
-	if got := h.want("ada", "GET", "/v1/lists", nil, http.StatusOK)["lists"].([]any); len(got) != 0 {
+	if got := h.want("ada", "GET", "/v1/work-groups", nil, http.StatusOK)["work_groups"].([]any); len(got) != 0 {
 		t.Errorf("active lists = %v", got)
 	}
-	if got := h.want("ada", "GET", "/v1/lists?archived=true", nil, http.StatusOK)["lists"].([]any); len(got) != 1 {
+	if got := h.want("ada", "GET", "/v1/work-groups?archived=true", nil, http.StatusOK)["work_groups"].([]any); len(got) != 1 {
 		t.Errorf("archived lists = %v", got)
 	}
 }
@@ -131,7 +131,7 @@ func TestClaim(t *testing.T) {
 	h.wantError("eve", "POST", "/v1/offers/"+stale+"/accept", nil, http.StatusConflict, "offer_not_pending")
 	h.wantError("dan", "POST", "/v1/work-items/"+item+"/send", map[string]string{"to": "eve"}, http.StatusForbidden, "forbidden")
 
-	// A list's last owner can leave, and the item is claimable again.
+	// A work group's last owner can leave, and the item is claimable again.
 	h.want("bob", "DELETE", "/v1/work-items/"+item+"/owners/me", nil, http.StatusNoContent)
 	h.want("dan", "POST", "/v1/work-items/"+item+"/claim", nil, http.StatusOK)
 
@@ -268,31 +268,31 @@ func TestLinkingFillsTheList(t *testing.T) {
 	h.org.units[acme+"/org_a"] = []string{"bob", "dan"}
 	list := h.list("ada", "eve")
 
-	h.wantError("bob", "GET", "/v1/lists/"+list, nil, http.StatusNotFound, "not_found")
-	h.wantError("ada", "PATCH", "/v1/lists/"+list, map[string]string{"org_unit_id": "org_nope"}, http.StatusUnprocessableEntity, "invalid_unit")
+	h.wantError("bob", "GET", "/v1/work-groups/"+list, nil, http.StatusNotFound, "not_found")
+	h.wantError("ada", "PATCH", "/v1/work-groups/"+list, map[string]string{"org_unit_id": "org_nope"}, http.StatusUnprocessableEntity, "invalid_unit")
 	h.org.down = true
-	h.wantError("ada", "PATCH", "/v1/lists/"+list, map[string]string{"org_unit_id": "org_a"}, http.StatusServiceUnavailable, "org_unavailable")
+	h.wantError("ada", "PATCH", "/v1/work-groups/"+list, map[string]string{"org_unit_id": "org_a"}, http.StatusServiceUnavailable, "org_unavailable")
 	h.org.down = false
-	h.want("ada", "PATCH", "/v1/lists/"+list, map[string]string{"org_unit_id": "org_a"}, http.StatusOK)
+	h.want("ada", "PATCH", "/v1/work-groups/"+list, map[string]string{"org_unit_id": "org_a"}, http.StatusOK)
 	got := h.members("ada", list)
 	if got["bob"] != "org" || got["dan"] != "org" || got["ada"] != "manual" || got["eve"] != "manual" {
 		t.Fatalf("members = %v", got)
 	}
 
-	h.wantError("ada", "DELETE", "/v1/lists/"+list+"/members/bob", nil, http.StatusConflict, "managed_by_unit")
-	h.want("ada", "PUT", "/v1/lists/"+list+"/members/bob", nil, http.StatusNoContent)
+	h.wantError("ada", "DELETE", "/v1/work-groups/"+list+"/members/bob", nil, http.StatusConflict, "managed_by_unit")
+	h.want("ada", "PUT", "/v1/work-groups/"+list+"/members/bob", nil, http.StatusNoContent)
 	if got := h.members("ada", list); got["bob"] != "manual" {
 		t.Errorf("a PUT left %v", got)
 	}
 
 	// Saving the same link again changes nothing.
-	h.want("ada", "PATCH", "/v1/lists/"+list, map[string]string{"org_unit_id": "org_a"}, http.StatusOK)
+	h.want("ada", "PATCH", "/v1/work-groups/"+list, map[string]string{"org_unit_id": "org_a"}, http.StatusOK)
 	if got := h.members("ada", list); got["dan"] != "org" {
 		t.Errorf("relinking left %v", got)
 	}
 
 	// Clearing it keeps everyone.
-	h.want("ada", "PATCH", "/v1/lists/"+list, map[string]any{"org_unit_id": nil}, http.StatusOK)
+	h.want("ada", "PATCH", "/v1/work-groups/"+list, map[string]any{"org_unit_id": nil}, http.StatusOK)
 	if got := h.members("ada", list); got["dan"] != "manual" {
 		t.Errorf("clearing left %v", got)
 	}
@@ -304,7 +304,7 @@ func TestSweepKeepsLinkedListsCurrent(t *testing.T) {
 	s := sweep.New(h.pool, h.org)
 	h.org.units[acme+"/org_a"] = []string{"bob", "dan"}
 	list := h.list("ada", "eve")
-	h.want("ada", "PATCH", "/v1/lists/"+list, map[string]string{"org_unit_id": "org_a"}, http.StatusOK)
+	h.want("ada", "PATCH", "/v1/work-groups/"+list, map[string]string{"org_unit_id": "org_a"}, http.StatusOK)
 
 	h.org.units[acme+"/org_a"] = []string{"dan", "carol"}
 	if err := s.Once(ctx); err != nil {
@@ -343,7 +343,7 @@ func TestSweepKeepsLinkedListsCurrent(t *testing.T) {
 	if err := s.Once(ctx); err != nil {
 		t.Fatal(err)
 	}
-	out := h.want("ada", "GET", "/v1/lists/"+list, nil, http.StatusOK)
+	out := h.want("ada", "GET", "/v1/work-groups/"+list, nil, http.StatusOK)
 	if out["org_unit_id"] != nil {
 		t.Errorf("link = %v", out["org_unit_id"])
 	}
@@ -354,7 +354,7 @@ func TestSweepKeepsLinkedListsCurrent(t *testing.T) {
 	for _, n := range h.want("ada", "GET", "/v1/notifications", nil, http.StatusOK)["notifications"].([]any) {
 		kinds = append(kinds, n.(map[string]any)["event"].(map[string]any)["kind"].(string))
 	}
-	if !slices.Contains(kinds, "list.unit_deleted") {
+	if !slices.Contains(kinds, "work_group.unit_deleted") {
 		t.Errorf("notifications = %v", kinds)
 	}
 }
@@ -374,7 +374,7 @@ func TestOnlyOneReplicaSweeps(t *testing.T) {
 
 	h.org.units[acme+"/org_a"] = []string{"bob"}
 	list := h.list("ada")
-	h.want("ada", "PATCH", "/v1/lists/"+list, map[string]string{"org_unit_id": "org_a"}, http.StatusOK)
+	h.want("ada", "PATCH", "/v1/work-groups/"+list, map[string]string{"org_unit_id": "org_a"}, http.StatusOK)
 	h.org.units[acme+"/org_a"] = []string{}
 	if err := sweep.New(h.pool, h.org).Once(ctx); err != nil {
 		t.Fatal(err)
@@ -402,7 +402,7 @@ func TestAnItemSaysWhatTheCallerCanDo(t *testing.T) {
 		}
 	}
 
-	// A list member who didn't create it can work on it and take it, not delete it.
+	// A work group member who didn't create it can work on it and take it, not delete it.
 	want("bob", map[string]bool{"edit": true, "claim": true, "send": true, "delete": false, "cancel": false, "manage_people": false})
 	want("ada", map[string]bool{"edit": true, "claim": true, "delete": true, "cancel": true, "manage_people": true})
 
@@ -442,7 +442,7 @@ func TestClaimableItemsAndListCounts(t *testing.T) {
 	}
 
 	var counts map[string]any
-	for _, l := range h.want("bob", "GET", "/v1/lists", nil, http.StatusOK)["lists"].([]any) {
+	for _, l := range h.want("bob", "GET", "/v1/work-groups", nil, http.StatusOK)["work_groups"].([]any) {
 		if l.(map[string]any)["id"] == list {
 			counts = l.(map[string]any)["counts"].(map[string]any)
 		}
@@ -451,8 +451,8 @@ func TestClaimableItemsAndListCounts(t *testing.T) {
 		t.Errorf("counts = %v", counts)
 	}
 
-	// An archived list offers nothing to claim.
-	h.want("ada", "PATCH", "/v1/lists/"+list, map[string]any{"archived": true}, http.StatusOK)
+	// An archived work group offers nothing to claim.
+	h.want("ada", "PATCH", "/v1/work-groups/"+list, map[string]any{"archived": true}, http.StatusOK)
 	if got := ids("bob", "view=claimable"); len(got) != 0 {
 		t.Errorf("claimable on an archived list = %v", got)
 	}
@@ -499,23 +499,23 @@ func TestSearchAndDueFiltersRunBeforePagination(t *testing.T) {
 func TestAMemberCanLeaveAList(t *testing.T) {
 	h := newHarness(t)
 	list := h.list("ada", "bob", "dan")
-	h.wantError("bob", "DELETE", "/v1/lists/"+list+"/members/dan", nil, http.StatusForbidden, "forbidden")
-	h.want("bob", "DELETE", "/v1/lists/"+list+"/members/bob", nil, http.StatusNoContent)
-	h.wantError("bob", "GET", "/v1/lists/"+list, nil, http.StatusNotFound, "not_found")
+	h.wantError("bob", "DELETE", "/v1/work-groups/"+list+"/members/dan", nil, http.StatusForbidden, "forbidden")
+	h.want("bob", "DELETE", "/v1/work-groups/"+list+"/members/bob", nil, http.StatusNoContent)
+	h.wantError("bob", "GET", "/v1/work-groups/"+list, nil, http.StatusNotFound, "not_found")
 	// The last owner still can't leave.
-	h.wantError("ada", "DELETE", "/v1/lists/"+list+"/members/ada", nil, http.StatusConflict, "last_list_owner")
+	h.wantError("ada", "DELETE", "/v1/work-groups/"+list+"/members/ada", nil, http.StatusConflict, "last_work_group_owner")
 }
 
-// A list made with a client_ref is made once, for its creator.
+// A work group made with a client_ref is made once, for its creator.
 func TestAListsClientRefMakesARetrySafe(t *testing.T) {
 	h := newHarness(t)
-	first := h.want("carol", "POST", "/v1/lists", map[string]any{"name": "Payments", "client_ref": "team-1"}, http.StatusCreated)["id"]
-	again := h.want("carol", "POST", "/v1/lists", map[string]any{"name": "Payments", "client_ref": "team-1"}, http.StatusCreated)["id"]
-	other := h.want("dan", "POST", "/v1/lists", map[string]any{"name": "Payments", "client_ref": "team-1"}, http.StatusCreated)["id"]
+	first := h.want("carol", "POST", "/v1/work-groups", map[string]any{"name": "Payments", "client_ref": "team-1"}, http.StatusCreated)["id"]
+	again := h.want("carol", "POST", "/v1/work-groups", map[string]any{"name": "Payments", "client_ref": "team-1"}, http.StatusCreated)["id"]
+	other := h.want("dan", "POST", "/v1/work-groups", map[string]any{"name": "Payments", "client_ref": "team-1"}, http.StatusCreated)["id"]
 	if first != again || first == other {
 		t.Errorf("lists %v %v %v", first, again, other)
 	}
-	if n := len(h.want("carol", "GET", "/v1/lists", nil, http.StatusOK)["lists"].([]any)); n != 1 {
+	if n := len(h.want("carol", "GET", "/v1/work-groups", nil, http.StatusOK)["work_groups"].([]any)); n != 1 {
 		t.Errorf("carol is on %d lists", n)
 	}
 }

@@ -7,11 +7,11 @@ import (
 )
 
 // Docs serves this repo's docs to coding agents at /docs/mcp, as the workspace's
-// contracts/docs describes. Its agent tools are the list /mcp serves.
+// contracts/docs describes. Its agent tools are the work group /mcp serves.
 func Docs(version string) (*docsmcp.Handler, error) {
 	return docsmcp.New(docsmcp.Options{
 		Component: "t10-collab",
-		Summary:   "Work between people and agent teammates: tasks (work items), offers, shared lists with workflows, and typed items a module declares, with agent tools at /mcp.",
+		Summary:   "Work between people and agent teammates: tasks (work items), offers, work groups with workflows, and typed items a module declares, with agent tools at /mcp.",
 		Version:   version,
 		Docs:      docs.FS,
 		AgentTools: func() []docsmcp.Tool {

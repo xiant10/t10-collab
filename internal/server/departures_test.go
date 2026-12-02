@@ -68,7 +68,7 @@ func (h *harness) queue(admin string) map[string]string {
 func (h *harness) listQueue(admin string) map[string]string {
 	h.t.Helper()
 	out := map[string]string{}
-	for _, raw := range h.want(admin, "GET", "/v1/admin/departures/lists", nil, http.StatusOK)["lists"].([]any) {
+	for _, raw := range h.want(admin, "GET", "/v1/admin/departures/work-groups", nil, http.StatusOK)["work_groups"].([]any) {
 		q := raw.(map[string]any)
 		out[q["id"].(string)] = q["reason"].(string)
 	}
@@ -407,11 +407,11 @@ func TestListsWithNobodyToManageThemAreQueued(t *testing.T) {
 		t.Errorf("a departed member stayed on: %v", m)
 	}
 
-	path := "/v1/admin/departures/lists/" + noOwner + "/owner"
+	path := "/v1/admin/departures/work-groups/" + noOwner + "/owner"
 	h.wantError("bob", "POST", path, map[string]string{"to": "bob"}, http.StatusForbidden, "forbidden")
-	h.wantError("eve", "POST", "/v1/admin/departures/lists/"+healthy+"/owner", map[string]string{"to": "bob"}, http.StatusNotFound, "not_found")
+	h.wantError("eve", "POST", "/v1/admin/departures/work-groups/"+healthy+"/owner", map[string]string{"to": "bob"}, http.StatusNotFound, "not_found")
 	h.want("eve", "POST", path, map[string]string{"to": "bob"}, http.StatusNoContent)
-	h.want("bob", "PATCH", "/v1/lists/"+noOwner, map[string]string{"name": "Ours now"}, http.StatusOK)
+	h.want("bob", "PATCH", "/v1/work-groups/"+noOwner, map[string]string{"name": "Ours now"}, http.StatusOK)
 	if got := h.listQueue("eve"); len(got) != 1 {
 		t.Fatalf("queue = %v", got)
 	}

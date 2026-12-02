@@ -26,7 +26,7 @@ import (
 )
 
 // Version is the core's version, raised whenever the core changes.
-const Version = 2
+const Version = 3
 
 // schema holds the drafts and undo entries, beside collab's own tables: the
 // db package migrates them.

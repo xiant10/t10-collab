@@ -64,7 +64,7 @@ The sweep, every 15 minutes, re-addresses once a question open past the tenant's
 
 With nobody to go to, it stays open. The one asked first is told it went on, and isn't woken by it again; the new recipient is asked, notified with how long it waited. The question keeps both: `first_to` and `to`, with `readdressed_at`, and the event `question.readdressed`.
 
-**When the one asked leaves.** A question whose recipient leaves the organization, is suspended or can no longer read the item is re-addressed the same way without waiting: at once when a list owner takes them off the list and the item is on a workflow, and otherwise at the next sweep.
+**When the one asked leaves.** A question whose recipient leaves the organization, is suspended or can no longer read the item is re-addressed the same way without waiting: at once when a work group owner takes them off the work group and the item is on a workflow, and otherwise at the next sweep.
 
 ## API and tools
 

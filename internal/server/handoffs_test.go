@@ -43,16 +43,16 @@ func (h *harness) deliveryTeam(rounds int) (string, string) {
 	h.t.Helper()
 	list, mcp := h.workflowTeam()
 	for _, agent := range []string{"acc_lead", "acc_close", "acc_test"} {
-		h.want("eve", "PUT", "/v1/admin/agents/"+agent+"/intake", map[string]any{"lists": []string{list}}, http.StatusOK)
+		h.want("eve", "PUT", "/v1/admin/agents/"+agent+"/intake", map[string]any{"work_groups": []string{list}}, http.StatusOK)
 	}
-	h.want("carol", "PUT", "/v1/lists/"+list+"/workflow", map[string]any{"stages": deliveryRoute(), "rounds": rounds}, http.StatusOK)
+	h.want("carol", "PUT", "/v1/work-groups/"+list+"/workflow", map[string]any{"stages": deliveryRoute(), "rounds": rounds}, http.StatusOK)
 	return list, mcp
 }
 
-// started is a new item on the list, started at Build.
+// started is a new item on the work group, started at Build.
 func (h *harness) started(list string) string {
 	h.t.Helper()
-	item := h.want("carol", "POST", "/v1/work-items", map[string]any{"title": "Refund limit", "list_id": list}, http.StatusCreated)["id"].(string)
+	item := h.want("carol", "POST", "/v1/work-items", map[string]any{"title": "Refund limit", "work_group_id": list}, http.StatusCreated)["id"].(string)
 	h.want("carol", "POST", "/v1/work-items/"+item+"/stage", map[string]any{"note": "Please build this"}, http.StatusOK)
 	return item
 }
@@ -78,9 +78,9 @@ var built = map[string]any{"pull_request": "https://git.example.com/pay/pull/7",
 func TestAStageDeclaresItsOutputs(t *testing.T) {
 	h := newHarness(t)
 	list, _ := h.deliveryTeam(3)
-	path := "/v1/lists/" + list + "/workflow"
+	path := "/v1/work-groups/" + list + "/workflow"
 
-	read := h.want("acc_lead", "GET", "/v1/lists/"+list, nil, http.StatusOK)
+	read := h.want("acc_lead", "GET", "/v1/work-groups/"+list, nil, http.StatusOK)
 	build := read["workflow"].(map[string]any)["stages"].([]any)[0].(map[string]any)
 	outputs := build["outputs"].(map[string]any)
 	if !slices.Equal(strs(outputs["required"]), []string{"pull_request", "tests"}) ||
@@ -108,7 +108,7 @@ func TestAStageDeclaresItsOutputs(t *testing.T) {
 		route[0]["outputs"] = bad
 		h.wantError("carol", "PUT", path, map[string]any{"stages": route}, http.StatusBadRequest, "invalid_workflow")
 	}
-	if v := h.want("carol", "GET", "/v1/lists/"+list, nil, http.StatusOK)["workflow"].(map[string]any)["version"]; v != float64(1) {
+	if v := h.want("carol", "GET", "/v1/work-groups/"+list, nil, http.StatusOK)["workflow"].(map[string]any)["version"]; v != float64(1) {
 		t.Errorf("a refused save changed the workflow to version %v", v)
 	}
 }
@@ -121,10 +121,10 @@ func TestAWorkflowSavedBeforeOutputsStillMoves(t *testing.T) {
 		{"id": "stg_build", "name": "Build", "holder": "acc_lead"},
 		{"id": "stg_review", "name": "Review", "holder": "acc_close", "on_changes": "stg_build"},
 	})
-	if _, err := h.pool.Exec(context.Background(), "UPDATE collab.list_workflows SET stages = $1", plain); err != nil {
+	if _, err := h.pool.Exec(context.Background(), "UPDATE collab.work_group_workflows SET stages = $1", plain); err != nil {
 		t.Fatal(err)
 	}
-	for _, st := range h.want("carol", "GET", "/v1/lists/"+list, nil, http.StatusOK)["workflow"].(map[string]any)["stages"].([]any) {
+	for _, st := range h.want("carol", "GET", "/v1/work-groups/"+list, nil, http.StatusOK)["workflow"].(map[string]any)["stages"].([]any) {
 		if _, ok := st.(map[string]any)["outputs"]; ok {
 			t.Errorf("stage %v has outputs", st)
 		}
@@ -176,15 +176,15 @@ func TestAPassCarriesTheStagesOutputs(t *testing.T) {
 
 func TestAPersonsPassIsCheckedOnTheRoute(t *testing.T) {
 	h := newHarness(t)
-	list := h.want("carol", "POST", "/v1/lists", map[string]any{"name": "Docs"}, http.StatusCreated)["id"].(string)
+	list := h.want("carol", "POST", "/v1/work-groups", map[string]any{"name": "Docs"}, http.StatusCreated)["id"].(string)
 	route := []map[string]any{
 		{"id": "stg_write", "name": "Write", "holder": "carol", "outputs": map[string]any{
 			"properties": map[string]any{"doc": map[string]any{"type": "link", "title": "Document"}}, "required": []string{"doc"},
 		}},
 		{"id": "stg_check", "name": "Check", "holder": "carol", "on_changes": "stg_write"},
 	}
-	h.want("carol", "PUT", "/v1/lists/"+list+"/workflow", map[string]any{"stages": route}, http.StatusOK)
-	item := h.want("carol", "POST", "/v1/work-items", map[string]any{"title": "Guide", "list_id": list}, http.StatusCreated)["id"].(string)
+	h.want("carol", "PUT", "/v1/work-groups/"+list+"/workflow", map[string]any{"stages": route}, http.StatusOK)
+	item := h.want("carol", "POST", "/v1/work-items", map[string]any{"title": "Guide", "work_group_id": list}, http.StatusCreated)["id"].(string)
 	h.want("carol", "POST", "/v1/work-items/"+item+"/stage", map[string]any{}, http.StatusOK)
 
 	out := h.want("carol", "POST", "/v1/work-items/"+item+"/advance", map[string]any{"result": "pass", "output": map[string]any{"extra": "x"}},
@@ -209,14 +209,14 @@ func handoffs(h *harness, user, item string) []map[string]any {
 func TestEachMoveLeavesAHandoff(t *testing.T) {
 	h := newHarness(t)
 	list, mcp := h.deliveryTeam(1)
-	h.want("carol", "PUT", "/v1/lists/"+list+"/members/ada", map[string]any{"role": "member"}, http.StatusNoContent)
+	h.want("carol", "PUT", "/v1/work-groups/"+list+"/members/ada", map[string]any{"role": "member"}, http.StatusNoContent)
 	item := h.started(list)
 	mustAdvance(t, mcp, "acc_lead", item, "pass", "built", built)
 	mustAdvance(t, mcp, "acc_close", item, "changes", "off by one", nil)
 	mustAdvance(t, mcp, "acc_lead", item, "pass", "fixed", built)
 	// Past its one round, changes go to the lead.
 	mustAdvance(t, mcp, "acc_close", item, "changes", "still off", nil)
-	// A list owner's move.
+	// A work group owner's move.
 	h.want("carol", "POST", "/v1/work-items/"+item+"/stage", map[string]any{"stage": "stg_test"}, http.StatusOK)
 
 	got := handoffs(h, "ada", item)
@@ -244,7 +244,7 @@ func TestEachMoveLeavesAHandoff(t *testing.T) {
 	if got[3]["output"].(map[string]any)["tests"] != "passed" || got[2]["note"] != "off by one" || got[4]["to"] != "carol" {
 		t.Errorf("hand-offs = %v", got)
 	}
-	// A list owner's move of an item on the workflow.
+	// A work group owner's move of an item on the workflow.
 	h.want("carol", "POST", "/v1/work-items/"+item+"/stage", map[string]any{"stage": "stg_approve"}, http.StatusOK)
 	last := handoffs(h, "ada", item)[6]
 	if last["result"] != "moved" || last["by"] != "carol" || len(last["output"].(map[string]any)) != 0 {
@@ -272,31 +272,31 @@ func TestEachMoveLeavesAHandoff(t *testing.T) {
 
 func TestAListCarriesACharter(t *testing.T) {
 	h := newHarness(t)
-	list := h.want("carol", "POST", "/v1/lists", map[string]any{"name": "Payments"}, http.StatusCreated)["id"].(string)
-	h.want("carol", "PUT", "/v1/lists/"+list+"/members/ada", map[string]any{"role": "member"}, http.StatusNoContent)
-	path := "/v1/lists/" + list + "/charter"
+	list := h.want("carol", "POST", "/v1/work-groups", map[string]any{"name": "Payments"}, http.StatusCreated)["id"].(string)
+	h.want("carol", "PUT", "/v1/work-groups/"+list+"/members/ada", map[string]any{"role": "member"}, http.StatusNoContent)
+	path := "/v1/work-groups/" + list + "/charter"
 
 	got := h.want("carol", "PUT", path, map[string]any{"text": "Done means merged, tested and released."}, http.StatusOK)
 	if got["by"] != "carol" {
 		t.Errorf("charter = %v", got)
 	}
-	read := h.want("ada", "GET", "/v1/lists/"+list, nil, http.StatusOK)["charter"].(map[string]any)
+	read := h.want("ada", "GET", "/v1/work-groups/"+list, nil, http.StatusOK)["charter"].(map[string]any)
 	if read["text"] != "Done means merged, tested and released." || read["by"] != "carol" {
 		t.Errorf("a member's read = %v", read)
 	}
 	var actor string
 	if err := h.pool.QueryRow(context.Background(),
-		"SELECT actor_user_id FROM collab.events WHERE kind = 'list.charter_changed' AND detail->>'list_id' = $1", list).Scan(&actor); err != nil || actor != "carol" {
+		"SELECT actor_user_id FROM collab.events WHERE kind = 'work_group.charter_changed' AND detail->>'work_group_id' = $1", list).Scan(&actor); err != nil || actor != "carol" {
 		t.Errorf("history: %q %v", actor, err)
 	}
 	// A plain member, and one too long.
 	h.wantError("ada", "PUT", path, map[string]any{"text": "Mine now"}, http.StatusForbidden, "forbidden")
 	h.wantError("carol", "PUT", path, map[string]any{"text": strings.Repeat("a", 8*1024+1)}, http.StatusBadRequest, "invalid_request")
-	if read := h.want("ada", "GET", "/v1/lists/"+list, nil, http.StatusOK)["charter"].(map[string]any); read["text"] != "Done means merged, tested and released." {
+	if read := h.want("ada", "GET", "/v1/work-groups/"+list, nil, http.StatusOK)["charter"].(map[string]any); read["text"] != "Done means merged, tested and released." {
 		t.Errorf("charter changed to %v", read)
 	}
 	h.want("carol", "DELETE", path, nil, http.StatusNoContent)
-	if _, ok := h.want("ada", "GET", "/v1/lists/"+list, nil, http.StatusOK)["charter"]; ok {
+	if _, ok := h.want("ada", "GET", "/v1/work-groups/"+list, nil, http.StatusOK)["charter"]; ok {
 		t.Error("a cleared charter is still read")
 	}
 }
@@ -313,7 +313,7 @@ func brief(t *testing.T, mcp, agent, item string) map[string]any {
 func TestOneReadBriefsAHolder(t *testing.T) {
 	h := newHarness(t)
 	list, mcp := h.deliveryTeam(3)
-	h.want("carol", "PUT", "/v1/lists/"+list+"/charter", map[string]any{"text": "Small pull requests."}, http.StatusOK)
+	h.want("carol", "PUT", "/v1/work-groups/"+list+"/charter", map[string]any{"text": "Small pull requests."}, http.StatusOK)
 	item := h.started(list)
 
 	// The first holder.
@@ -325,7 +325,7 @@ func TestOneReadBriefsAHolder(t *testing.T) {
 	if hf := b["handoff"].(map[string]any); hf["result"] != "started" || hf["by"] != "carol" || hf["by_kind"] != "person" || hf["note"] != "Please build this" {
 		t.Errorf("the first hand-off = %v", hf)
 	}
-	charter := b["list"].(map[string]any)["charter"].(map[string]any)
+	charter := b["work_group"].(map[string]any)["charter"].(map[string]any)
 	if charter["text"] != "Small pull requests." || charter["by"] != "carol" || charter["by_kind"] != "person" {
 		t.Errorf("charter = %v", charter)
 	}
@@ -379,8 +379,8 @@ func TestABriefOffAWorkflowAndALongThread(t *testing.T) {
 	if _, ok := b["stage"]; ok {
 		t.Errorf("an item off a workflow has a stage: %v", b["stage"])
 	}
-	if _, ok := b["list"]; ok {
-		t.Errorf("an item on no list has one: %v", b["list"])
+	if _, ok := b["work_group"]; ok {
+		t.Errorf("an item on no list has one: %v", b["work_group"])
 	}
 	offer := b["offer"].(map[string]any)
 	if offer["from"] != "carol" || offer["state"] != "pending" || offer["note"] != "Can you take this?" {

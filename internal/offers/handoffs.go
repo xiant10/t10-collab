@@ -10,13 +10,13 @@ import (
 	"t10-collab/internal/policy"
 )
 
-// Handoff is one move of an item along its list's workflow, as it was made:
+// Handoff is one move of an item along its work group's workflow, as it was made:
 // the stages it left and reached, the result, the round, who made it and for
 // whom, the note and the output. Note and output are their maker's words.
 type Handoff struct {
 	ID              string         `json:"id"`
 	ItemID          string         `json:"item_id"`
-	ListID          string         `json:"list_id"`
+	WorkGroupID     string         `json:"work_group_id"`
 	WorkflowVersion int            `json:"workflow_version"`
 	FromStage       string         `json:"from_stage,omitempty"`
 	ToStage         string         `json:"to_stage,omitempty"`
@@ -29,7 +29,7 @@ type Handoff struct {
 	At              time.Time      `json:"at"`
 }
 
-const handoffColumns = `h.id, h.item_id, h.list_id, h.workflow_version, COALESCE(h.from_stage, '') AS from_stage,
+const handoffColumns = `h.id, h.item_id, h.work_group_id, h.workflow_version, COALESCE(h.from_stage, '') AS from_stage,
 	COALESCE(h.to_stage, '') AS to_stage, h.result, h.round, h.by_user_id, COALESCE(h.to_user_id, '') AS to_user_id, h.note, h.output, h.created_at`
 
 func scanHandoffs(rows pgx.Rows, err error) ([]Handoff, error) {

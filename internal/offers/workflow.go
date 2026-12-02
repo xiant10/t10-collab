@@ -14,9 +14,9 @@ import (
 	"github.com/xiant10/t10-modkit/people"
 
 	"t10-collab/internal/activity"
-	"t10-collab/internal/lists"
 	"t10-collab/internal/policy"
 	"t10-collab/internal/types"
+	"t10-collab/internal/workgroups"
 	"t10-collab/internal/workitems"
 )
 
@@ -26,7 +26,7 @@ const (
 	ResultChanges = "changes"
 )
 
-// Results a hand-off records besides pass and changes: a list owner's move,
+// Results a hand-off records besides pass and changes: a work group owner's move,
 // a start at a stage, and a move to the lead, past the rounds or with no
 // holder left.
 const (
@@ -51,7 +51,7 @@ func (e *OutputError) Error() string {
 }
 
 var (
-	// ErrNotOnWorkflow means the item isn't at a stage of its list's workflow.
+	// ErrNotOnWorkflow means the item isn't at a stage of its work group's workflow.
 	ErrNotOnWorkflow = errors.New("this item isn't at a stage of a workflow")
 	// ErrTypedNotOnWorkflow means the item's type has its own states, which a
 	// workflow's stages would fight with.
@@ -80,12 +80,12 @@ type Step struct {
 	Reason string `json:"reason,omitempty"`
 }
 
-// Place is where an item stands on its list's workflow, and where each result
+// Place is where an item stands on its work group's workflow, and where each result
 // takes it, for the task page and for an agent at the stage.
 type Place struct {
-	Workflow *lists.Workflow `json:"workflow"`
+	Workflow *workgroups.Workflow `json:"workflow"`
 	// Stage is the item's stage, nil when it isn't on the workflow.
-	Stage *lists.Stage `json:"stage"`
+	Stage *workgroups.Stage `json:"stage"`
 	// Pass and Changes are where each result takes it. Changes is nil when the
 	// stage only passes.
 	Pass    *Step `json:"pass,omitempty"`
@@ -97,27 +97,27 @@ type Place struct {
 }
 
 // stepTo is a move to a stage.
-func stepTo(st lists.Stage) Step {
+func stepTo(st workgroups.Stage) Step {
 	if len(st.Holders) > 1 {
 		return Step{Stage: st.ID, Name: st.Name, Holders: st.Holders}
 	}
 	return Step{Stage: st.ID, Name: st.Name, To: st.Holder}
 }
 
-// PlaceOf returns where an item stands on its list's workflow, or nil if its
+// PlaceOf returns where an item stands on its work group's workflow, or nil if its
 // list has none. The caller can read the item.
 func (s *Service) PlaceOf(ctx context.Context, tenantID string, item workitems.Item) (*Place, error) {
-	if item.ListID == "" {
+	if item.WorkGroupID == "" {
 		return nil, nil
 	}
-	wf, err := lists.ReadWorkflow(ctx, s.pool, tenantID, item.ListID)
+	wf, err := workgroups.ReadWorkflow(ctx, s.pool, tenantID, item.WorkGroupID)
 	if err != nil || wf == nil {
 		return nil, err
 	}
 	return place(wf, item), nil
 }
 
-func place(wf *lists.Workflow, item workitems.Item) *Place {
+func place(wf *workgroups.Workflow, item workitems.Item) *Place {
 	p := &Place{Workflow: wf, Rounds: item.Rounds}
 	st, i, ok := wf.Stage(item.Stage)
 	if !ok || item.Closed() {
@@ -203,10 +203,10 @@ func (s *Service) Advance(ctx context.Context, c policy.Caller, itemID, result, 
 	return s.moveItem(ctx, c, item, p.Workflow, m)
 }
 
-// PutAtStage starts an item at a stage of its list's workflow, the first when
+// PutAtStage starts an item at a stage of its work group's workflow, the first when
 // stageID is empty, or moves it there. An owner of the item may start it, and
-// any list member may start an item nobody owns at the first stage, as they
-// may claim it; a list owner may put it anywhere at any time. Either way its rounds start over:
+// any work group member may start an item nobody owns at the first stage, as they
+// may claim it; a work group owner may put it anywhere at any time. Either way its rounds start over:
 // a person has looked at it.
 func (s *Service) PutAtStage(ctx context.Context, c policy.Caller, itemID, stageID, note string) (workitems.Item, error) {
 	note = strings.TrimSpace(note)
@@ -220,13 +220,13 @@ func (s *Service) PutAtStage(ctx context.Context, c policy.Caller, itemID, stage
 	if item.Closed() {
 		return workitems.Item{}, ErrItemClosed
 	}
-	if item.ListID == "" {
+	if item.WorkGroupID == "" {
 		return workitems.Item{}, ErrNotOnWorkflow
 	}
 	if item.State != "" {
 		return workitems.Item{}, ErrTypedNotOnWorkflow
 	}
-	wf, err := lists.ReadWorkflow(ctx, s.pool, c.TenantID, item.ListID)
+	wf, err := workgroups.ReadWorkflow(ctx, s.pool, c.TenantID, item.WorkGroupID)
 	if err != nil {
 		return workitems.Item{}, err
 	}
@@ -235,9 +235,9 @@ func (s *Service) PutAtStage(ctx context.Context, c policy.Caller, itemID, stage
 	}
 	var listOwner bool
 	if err := s.pool.QueryRow(ctx,
-		"SELECT EXISTS (SELECT 1 FROM collab.list_members WHERE tenant_id = $1 AND list_id = $2 AND user_id = $3 AND role = 'owner')",
-		c.TenantID, item.ListID, c.UserID).Scan(&listOwner); err != nil {
-		return workitems.Item{}, fmt.Errorf("read list role: %w", err)
+		"SELECT EXISTS (SELECT 1 FROM collab.work_group_members WHERE tenant_id = $1 AND work_group_id = $2 AND user_id = $3 AND role = 'owner')",
+		c.TenantID, item.WorkGroupID, c.UserID).Scan(&listOwner); err != nil {
+		return workitems.Item{}, fmt.Errorf("read work group role: %w", err)
 	}
 	if stageID == "" {
 		stageID = wf.Stages[0].ID
@@ -257,8 +257,8 @@ func (s *Service) PutAtStage(ctx context.Context, c policy.Caller, itemID, stage
 	return s.moveItem(ctx, c, item, wf, move{from: item.Stage, note: note, step: stepTo(st), kept: result})
 }
 
-// StartNew starts a new item at the first stage when its list's workflow
-// starts each new item. The list's owner chose that, so it needs no right of
+// StartNew starts a new item at the first stage when its work group's workflow
+// starts each new item. The work group's owner chose that, so it needs no right of
 // the caller's beyond creating the item; an item already moved is left as is.
 func (s *Service) StartNew(ctx context.Context, c policy.Caller, item workitems.Item) (workitems.Item, error) {
 	if item.Version != 1 {
@@ -267,14 +267,14 @@ func (s *Service) StartNew(ctx context.Context, c policy.Caller, item workitems.
 	return s.StartJoined(ctx, c, item)
 }
 
-// StartJoined starts an item that has just joined its list, made on it or put
-// on it, at the first stage when the list's workflow starts each new item.
+// StartJoined starts an item that has just joined its work group, made on it or put
+// on it, at the first stage when the work group's workflow starts each new item.
 func (s *Service) StartJoined(ctx context.Context, c policy.Caller, item workitems.Item) (workitems.Item, error) {
 	// A type with states moves by its own moves, so it's never started on one.
-	if item.ListID == "" || item.Stage != "" || item.Closed() || item.State != "" {
+	if item.WorkGroupID == "" || item.Stage != "" || item.Closed() || item.State != "" {
 		return item, nil
 	}
-	wf, err := lists.ReadWorkflow(ctx, s.pool, c.TenantID, item.ListID)
+	wf, err := workgroups.ReadWorkflow(ctx, s.pool, c.TenantID, item.WorkGroupID)
 	if err != nil || wf == nil || !wf.AutoStart {
 		return item, err
 	}
@@ -310,11 +310,11 @@ func (m move) handoffResult() string {
 }
 
 // moveItem makes a move. The holders' org reads run before the transaction;
-// holders who have left the organization or the list don't get the item, and
+// holders who have left the organization or the work group don't get the item, and
 // with none left it goes to the lead. The item must still be as it was read,
 // or the move fails with a version conflict, so two holders' results can't
 // both land.
-func (s *Service) moveItem(ctx context.Context, c policy.Caller, item workitems.Item, wf *lists.Workflow, m move) (workitems.Item, error) {
+func (s *Service) moveItem(ctx context.Context, c policy.Caller, item workitems.Item, wf *workgroups.Workflow, m move) (workitems.Item, error) {
 	var holders []string
 	if m.step.Stage != "" {
 		for _, id := range append([]string{m.step.To}, m.step.Holders...) {
@@ -417,14 +417,14 @@ func (s *Service) moveItem(ctx context.Context, c policy.Caller, item workitems.
 }
 
 // pickHolder picks who of a stage's holders gets the item. It must still be on
-// the list; a person who is a plain member must have agreed to hold stages,
+// the work group; a person who is a plain member must have agreed to hold stages,
 // as only the reporting line gives work without asking; and an agent must
-// still take work from the list, as its admin may have changed that since the
+// still take work from the work group, as its admin may have changed that since the
 // workflow was saved. Of those, the one that held it
 // before and handed it on, so is a collaborator now, or else the one with the
-// fewest open items on the list, the first named on a tie. Owning it now
+// fewest open items on the work group, the first named on a tie. Owning it now
 // doesn't count: whoever makes an item doesn't keep every one. It returns empty
-// when none is left on the list, as a holder taken off it since the workflow
+// when none is left on the work group, as a holder taken off it since the workflow
 // was saved.
 func pickHolder(ctx context.Context, tx pgx.Tx, tenantID string, item workitems.Item, holders []string) (string, error) {
 	if len(holders) == 0 {
@@ -433,17 +433,17 @@ func pickHolder(ctx context.Context, tx pgx.Tx, tenantID string, item workitems.
 	var to string
 	err := tx.QueryRow(ctx,
 		`SELECT h.id FROM unnest($4::text[]) WITH ORDINALITY h(id, n)
-		 WHERE EXISTS (SELECT 1 FROM collab.list_members m WHERE m.tenant_id = $1 AND m.list_id = $2 AND m.user_id = h.id
+		 WHERE EXISTS (SELECT 1 FROM collab.work_group_members m WHERE m.tenant_id = $1 AND m.work_group_id = $2 AND m.user_id = h.id
 		                AND (m.role = 'owner' OR m.holds_at IS NOT NULL OR h.id LIKE 'acc\_%'))
 		   AND (h.id NOT LIKE 'acc\_%' OR EXISTS (SELECT 1 FROM collab.agent_intake a
-		        WHERE a.tenant_id = $1 AND a.user_id = h.id AND (a.everyone OR $2 = ANY(a.lists))))
+		        WHERE a.tenant_id = $1 AND a.user_id = h.id AND (a.everyone OR $2 = ANY(a.work_groups))))
 		 ORDER BY EXISTS (SELECT 1 FROM collab.work_item_collaborators o WHERE o.tenant_id = $1 AND o.item_id = $3 AND o.user_id = h.id) DESC,
 		   (SELECT count(*) FROM collab.work_item_owners o
 		    JOIN collab.work_items i ON i.tenant_id = o.tenant_id AND i.id = o.item_id
-		    WHERE o.tenant_id = $1 AND o.user_id = h.id AND i.list_id = $2 AND i.id <> $3
+		    WHERE o.tenant_id = $1 AND o.user_id = h.id AND i.work_group_id = $2 AND i.id <> $3
 		      AND i.status IN ('todo', 'doing') AND i.deleted_at IS NULL),
 		   h.n
-		 LIMIT 1`, tenantID, item.ListID, item.ID, holders).Scan(&to)
+		 LIMIT 1`, tenantID, item.WorkGroupID, item.ID, holders).Scan(&to)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
 	}
@@ -498,17 +498,17 @@ func handTo(ctx context.Context, tx pgx.Tx, c policy.Caller, item workitems.Item
 
 // recordHandoff keeps a move as a hand-off, in the move's transaction, and
 // returns its ID.
-func recordHandoff(ctx context.Context, tx pgx.Tx, c policy.Caller, item workitems.Item, wf *lists.Workflow, m move) (string, error) {
+func recordHandoff(ctx context.Context, tx pgx.Tx, c policy.Caller, item workitems.Item, wf *workgroups.Workflow, m move) (string, error) {
 	id := ids.New("hof")
 	output := m.output
 	if output == nil {
 		output = map[string]any{}
 	}
 	if _, err := tx.Exec(ctx,
-		`INSERT INTO collab.handoffs (tenant_id, id, item_id, list_id, workflow_version, from_stage, to_stage, result, round,
+		`INSERT INTO collab.handoffs (tenant_id, id, item_id, work_group_id, workflow_version, from_stage, to_stage, result, round,
 		   by_user_id, to_user_id, note, output)
 		 VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), NULLIF($7, ''), $8, $9, $10, NULLIF($11, ''), $12, $13)`,
-		c.TenantID, id, item.ID, item.ListID, wf.Version, m.from, m.step.Stage, m.handoffResult(), m.rounds,
+		c.TenantID, id, item.ID, item.WorkGroupID, wf.Version, m.from, m.step.Stage, m.handoffResult(), m.rounds,
 		c.UserID, m.step.To, m.note, output); err != nil {
 		return "", fmt.Errorf("record hand-off: %w", err)
 	}

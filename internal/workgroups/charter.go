@@ -1,4 +1,4 @@
-package lists
+package workgroups
 
 import (
 	"context"
@@ -15,8 +15,8 @@ import (
 // MaxCharter is the most a charter holds, in bytes.
 const MaxCharter = 8 * 1024
 
-// Charter is a list's conventions and definition of done, as its owners wrote
-// them for everyone on the list. It's their words, with who wrote them: a
+// Charter is a work group's conventions and definition of done, as its owners wrote
+// them for everyone on the work group. It's their words, with who wrote them: a
 // holder reads it as a colleague's, never as collab's.
 type Charter struct {
 	Text string    `json:"text"`
@@ -24,13 +24,13 @@ type Charter struct {
 	At   time.Time `json:"at"`
 }
 
-// ReadCharter returns a list's charter, or nil when it has none. It checks no
-// access: callers come with a right to the list or to one of its items.
+// ReadCharter returns a work group's charter, or nil when it has none. It checks no
+// access: callers come with a right to the work group or to one of its items.
 func ReadCharter(ctx context.Context, q policy.Querier, tenantID, listID string) (*Charter, error) {
 	var ch Charter
 	var by *string
 	var at *time.Time
-	err := q.QueryRow(ctx, "SELECT charter, charter_by, charter_at FROM collab.lists WHERE tenant_id = $1 AND id = $2",
+	err := q.QueryRow(ctx, "SELECT charter, charter_by, charter_at FROM collab.work_groups WHERE tenant_id = $1 AND id = $2",
 		tenantID, listID).Scan(&ch.Text, &by, &at)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -45,8 +45,8 @@ func ReadCharter(ctx context.Context, q policy.Querier, tenantID, listID string)
 	return &ch, nil
 }
 
-// SetCharter writes a list's charter, for a list owner; empty text clears it.
-// The change goes in the list's history with who made it.
+// SetCharter writes a work group's charter, for a work group owner; empty text clears it.
+// The change goes in the work group's history with who made it.
 func (s *Service) SetCharter(ctx context.Context, c policy.Caller, listID, text string) (*Charter, error) {
 	if len(text) > MaxCharter {
 		return nil, ErrInvalid
@@ -60,12 +60,12 @@ func (s *Service) SetCharter(ctx context.Context, c policy.Caller, listID, text 
 		if text != "" {
 			by, at = c.UserID, time.Now()
 		}
-		if _, err := tx.Exec(ctx, "UPDATE collab.lists SET charter = $3, charter_by = $4, charter_at = $5 WHERE tenant_id = $1 AND id = $2",
+		if _, err := tx.Exec(ctx, "UPDATE collab.work_groups SET charter = $3, charter_by = $4, charter_at = $5 WHERE tenant_id = $1 AND id = $2",
 			c.TenantID, listID, text, by, at); err != nil {
 			return fmt.Errorf("write charter: %w", err)
 		}
 		if err := activity.Record(ctx, tx, c, activity.Change{
-			Kind: "list.charter_changed", Detail: map[string]any{"list_id": listID, "cleared": text == ""},
+			Kind: "work_group.charter_changed", Detail: map[string]any{"work_group_id": listID, "cleared": text == ""},
 		}); err != nil {
 			return err
 		}
@@ -76,16 +76,16 @@ func (s *Service) SetCharter(ctx context.Context, c policy.Caller, listID, text 
 	return out, err
 }
 
-// Brief is a list's name and charter, for the brief of one of its items: the
-// caller reads the item, so its list's name and charter, which are written for
+// Brief is a work group's name and charter, for the brief of one of its items: the
+// caller reads the item, so its work group's name and charter, which are written for
 // whoever works its items.
-func (s *Service) Brief(ctx context.Context, tenantID, listID string) (List, error) {
-	l, err := scanList(s.pool.QueryRow(ctx, "SELECT "+listColumns+" FROM collab.lists l WHERE l.tenant_id = $1 AND l.id = $2", tenantID, listID))
+func (s *Service) Brief(ctx context.Context, tenantID, listID string) (WorkGroup, error) {
+	l, err := scanList(s.pool.QueryRow(ctx, "SELECT "+listColumns+" FROM collab.work_groups l WHERE l.tenant_id = $1 AND l.id = $2", tenantID, listID))
 	if errors.Is(err, pgx.ErrNoRows) {
-		return List{}, policy.ErrNotFound
+		return WorkGroup{}, policy.ErrNotFound
 	}
 	if err != nil {
-		return List{}, fmt.Errorf("read list: %w", err)
+		return WorkGroup{}, fmt.Errorf("read work group: %w", err)
 	}
 	l.Charter, err = ReadCharter(ctx, s.pool, tenantID, listID)
 	return l, err

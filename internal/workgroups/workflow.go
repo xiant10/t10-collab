@@ -1,4 +1,4 @@
-package lists
+package workgroups
 
 import (
 	"context"
@@ -30,12 +30,12 @@ const (
 )
 
 var (
-	// ErrNotOnList means a stage's holder or the lead isn't where they must be:
-	// every holder on the list, the lead one of its owners and a person.
-	ErrNotOnList = errors.New("every stage's holder must be on the list, and the lead one of its owners")
+	// ErrNotOnWorkGroup means a stage's holder or the lead isn't where they must be:
+	// every holder on the work group, the lead one of its owners and a person.
+	ErrNotOnWorkGroup = errors.New("every stage's holder must be on the work group, and the lead one of its owners")
 	// ErrHolderNotAccepting means an agent on a stage doesn't take work from the
 	// list's members, so the route would reach it past its admin.
-	ErrHolderNotAccepting = errors.New("an agent on a stage doesn't take work from this list's members")
+	ErrHolderNotAccepting = errors.New("an agent on a stage doesn't take work from this work group's members")
 	// ErrBadOutputs means a stage's outputs aren't valid: more than 12 fields, a
 	// kind it doesn't know, or a required key it doesn't declare.
 	ErrBadOutputs = errors.New("a stage's outputs aren't valid")
@@ -47,9 +47,9 @@ type Stage struct {
 	// leaves it out.
 	ID   string `json:"id"`
 	Name string `json:"name"`
-	// Holders are the list members, people or agents, the item goes to at this
+	// Holders are the work group members, people or agents, the item goes to at this
 	// stage: one of them, the one that held it before or else the one with the
-	// fewest open items on the list.
+	// fewest open items on the work group.
 	Holders []string `json:"holders"`
 	// Holder is the first of Holders, for readers that know only one. A stage
 	// saved before Holders has only this.
@@ -78,15 +78,15 @@ func (s *Stage) fill() {
 	}
 }
 
-// Workflow is a list's route for its items. See docs/workflows.md.
+// Workflow is a work group's route for its items. See docs/workflows.md.
 type Workflow struct {
-	ListID  string  `json:"list_id"`
-	Version int     `json:"version"`
-	Stages  []Stage `json:"stages"`
+	WorkGroupID string  `json:"work_group_id"`
+	Version     int     `json:"version"`
+	Stages      []Stage `json:"stages"`
 	// Rounds is how many times an item may go back before it goes to the lead.
 	Rounds int    `json:"rounds"`
 	Lead   string `json:"lead"`
-	// AutoStart starts each new item on the list at the first stage.
+	// AutoStart starts each new item on the work group at the first stage.
 	AutoStart bool      `json:"auto_start"`
 	UpdatedBy string    `json:"updated_by"`
 	UpdatedAt time.Time `json:"updated_at"`
@@ -101,7 +101,7 @@ func (w Workflow) Stage(id string) (Stage, int, bool) {
 	return w.Stages[i], i, true
 }
 
-// WorkflowInput is a workflow as a list owner saves it.
+// WorkflowInput is a workflow as a work group owner saves it.
 type WorkflowInput struct {
 	Stages []Stage `json:"stages"`
 	// Rounds is 3 when left out.
@@ -112,7 +112,7 @@ type WorkflowInput struct {
 }
 
 // clean checks a workflow's shape and gives new stages their IDs. Who the
-// holders are is checked against the list and the org separately.
+// holders are is checked against the work group and the org separately.
 func (in *WorkflowInput) clean(caller string) error {
 	if len(in.Stages) == 0 || len(in.Stages) > maxStages {
 		return ErrInvalid
@@ -182,13 +182,13 @@ func (in WorkflowInput) holders() []string {
 	return found
 }
 
-// ReadWorkflow returns a list's workflow, or nil if it has none. It checks no
-// access: callers come with a right to the list or to one of its items.
+// ReadWorkflow returns a work group's workflow, or nil if it has none. It checks no
+// access: callers come with a right to the work group or to one of its items.
 func ReadWorkflow(ctx context.Context, q policy.Querier, tenantID, listID string) (*Workflow, error) {
-	w := Workflow{ListID: listID}
+	w := Workflow{WorkGroupID: listID}
 	var stages []byte
 	err := q.QueryRow(ctx,
-		"SELECT version, stages, rounds, lead_id, auto_start, updated_by, updated_at FROM collab.list_workflows WHERE tenant_id = $1 AND list_id = $2",
+		"SELECT version, stages, rounds, lead_id, auto_start, updated_by, updated_at FROM collab.work_group_workflows WHERE tenant_id = $1 AND work_group_id = $2",
 		tenantID, listID).Scan(&w.Version, &stages, &w.Rounds, &w.Lead, &w.AutoStart, &w.UpdatedBy, &w.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -205,7 +205,7 @@ func ReadWorkflow(ctx context.Context, q policy.Querier, tenantID, listID string
 	return &w, nil
 }
 
-// SetWorkflow saves a list's workflow, for a list owner. Items at a stage it
+// SetWorkflow saves a work group's workflow, for a work group owner. Items at a stage it
 // no longer has leave the workflow and stay with their holder. The org reads run
 // before the transaction, so no row stays locked while they wait.
 func (s *Service) SetWorkflow(ctx context.Context, c policy.Caller, listID string, in WorkflowInput) (Workflow, error) {
@@ -241,9 +241,9 @@ func (s *Service) SetWorkflow(ctx context.Context, c policy.Caller, listID strin
 			return err
 		}
 		if _, err := tx.Exec(ctx,
-			`INSERT INTO collab.list_workflows (tenant_id, list_id, stages, rounds, lead_id, auto_start, updated_by)
+			`INSERT INTO collab.work_group_workflows (tenant_id, work_group_id, stages, rounds, lead_id, auto_start, updated_by)
 			 VALUES ($1, $2, $3, $4, $5, $6, $7)
-			 ON CONFLICT (tenant_id, list_id) DO UPDATE SET version = list_workflows.version + 1, stages = $3, rounds = $4,
+			 ON CONFLICT (tenant_id, work_group_id) DO UPDATE SET version = work_group_workflows.version + 1, stages = $3, rounds = $4,
 			   lead_id = $5, auto_start = $6, updated_by = $7, updated_at = now()`,
 			c.TenantID, listID, stages, in.Rounds, in.Lead, in.AutoStart, c.UserID); err != nil {
 			return fmt.Errorf("save workflow: %w", err)
@@ -255,7 +255,7 @@ func (s *Service) SetWorkflow(ctx context.Context, c policy.Caller, listID strin
 		if err := leaveWorkflow(ctx, tx, c, listID, kept); err != nil {
 			return err
 		}
-		if err := activity.Record(ctx, tx, c, activity.Change{Kind: "list.workflow_changed", Detail: map[string]any{"list_id": listID}}); err != nil {
+		if err := activity.Record(ctx, tx, c, activity.Change{Kind: "work_group.workflow_changed", Detail: map[string]any{"work_group_id": listID}}); err != nil {
 			return err
 		}
 		if err := askToHold(ctx, tx, c, listID, before, in.Stages); err != nil {
@@ -270,14 +270,14 @@ func (s *Service) SetWorkflow(ctx context.Context, c policy.Caller, listID strin
 	return *out, nil
 }
 
-// RemoveWorkflow ends a list's workflow, for a list owner. Its items stay with
+// RemoveWorkflow ends a work group's workflow, for a work group owner. Its items stay with
 // their holders.
 func (s *Service) RemoveWorkflow(ctx context.Context, c policy.Caller, listID string) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := lockOwned(ctx, tx, c, listID); err != nil {
 			return err
 		}
-		tag, err := tx.Exec(ctx, "DELETE FROM collab.list_workflows WHERE tenant_id = $1 AND list_id = $2", c.TenantID, listID)
+		tag, err := tx.Exec(ctx, "DELETE FROM collab.work_group_workflows WHERE tenant_id = $1 AND work_group_id = $2", c.TenantID, listID)
 		if err != nil {
 			return fmt.Errorf("remove workflow: %w", err)
 		}
@@ -287,23 +287,23 @@ func (s *Service) RemoveWorkflow(ctx context.Context, c policy.Caller, listID st
 		if err := leaveWorkflow(ctx, tx, c, listID, nil); err != nil {
 			return err
 		}
-		return activity.Record(ctx, tx, c, activity.Change{Kind: "list.workflow_removed", Detail: map[string]any{"list_id": listID}})
+		return activity.Record(ctx, tx, c, activity.Change{Kind: "work_group.workflow_removed", Detail: map[string]any{"work_group_id": listID}})
 	})
 }
 
-// checkHolders checks that every holder is on the list, the lead is one of its
-// owners, and every agent holder takes work from the list's members.
+// checkHolders checks that every holder is on the work group, the lead is one of its
+// owners, and every agent holder takes work from the work group's members.
 func checkHolders(ctx context.Context, tx pgx.Tx, tenantID, listID string, in WorkflowInput) error {
 	roles, err := memberRoles(ctx, tx, tenantID, listID)
 	if err != nil {
 		return err
 	}
 	if roles[in.Lead] != RoleOwner || people.IsAgentID(in.Lead) {
-		return ErrNotOnList
+		return ErrNotOnWorkGroup
 	}
 	for _, holder := range in.holders() {
 		if roles[holder] == "" {
-			return ErrNotOnList
+			return ErrNotOnWorkGroup
 		}
 	}
 	for _, holder := range in.holders() {
@@ -312,7 +312,7 @@ func checkHolders(ctx context.Context, tx pgx.Tx, tenantID, listID string, in Wo
 		}
 		var open bool
 		err := tx.QueryRow(ctx,
-			"SELECT COALESCE((SELECT everyone OR $3 = ANY(lists) FROM collab.agent_intake WHERE tenant_id = $1 AND user_id = $2), false)",
+			"SELECT COALESCE((SELECT everyone OR $3 = ANY(work_groups) FROM collab.agent_intake WHERE tenant_id = $1 AND user_id = $2), false)",
 			tenantID, holder, listID).Scan(&open)
 		if err != nil {
 			return fmt.Errorf("read intake: %w", err)
@@ -325,7 +325,7 @@ func checkHolders(ctx context.Context, tx pgx.Tx, tenantID, listID string, in Wo
 }
 
 // askToHold asks each person newly named a holder who must agree first, a
-// plain member who hasn't, to agree on the list's page. Until they do, moves
+// plain member who hasn't, to agree on the work group's page. Until they do, moves
 // pass them over, as for a holder who has left.
 func askToHold(ctx context.Context, tx pgx.Tx, c policy.Caller, listID string, before *Workflow, stages []Stage) error {
 	held := map[string]bool{}
@@ -352,7 +352,7 @@ func askToHold(ctx context.Context, tx pgx.Tx, c policy.Caller, listID string, b
 	for _, h := range order {
 		var ask bool
 		if err := tx.QueryRow(ctx,
-			"SELECT role = 'member' AND holds_at IS NULL FROM collab.list_members WHERE tenant_id = $1 AND list_id = $2 AND user_id = $3",
+			"SELECT role = 'member' AND holds_at IS NULL FROM collab.work_group_members WHERE tenant_id = $1 AND work_group_id = $2 AND user_id = $3",
 			c.TenantID, listID, h).Scan(&ask); err != nil {
 			return fmt.Errorf("read holder: %w", err)
 		}
@@ -360,7 +360,7 @@ func askToHold(ctx context.Context, tx pgx.Tx, c policy.Caller, listID string, b
 			continue
 		}
 		if err := activity.Record(ctx, tx, c, activity.Change{
-			Kind: "list.holder_named", Detail: map[string]any{"list_id": listID, "user_id": h, "stages": named[h]}, Notify: []string{h},
+			Kind: "work_group.holder_named", Detail: map[string]any{"work_group_id": listID, "user_id": h, "stages": named[h]}, Notify: []string{h},
 		}); err != nil {
 			return err
 		}
@@ -368,8 +368,8 @@ func askToHold(ctx context.Context, tx pgx.Tx, c policy.Caller, listID string, b
 	return nil
 }
 
-// SetHolding records whether the caller, a list member, agrees to hold stages
-// of the list's workflow. Withdrawing leaves the items they hold with them.
+// SetHolding records whether the caller, a work group member, agrees to hold stages
+// of the work group's workflow. Withdrawing leaves the items they hold with them.
 func (s *Service) SetHolding(ctx context.Context, c policy.Caller, listID string, agree bool) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		role, err := lockRole(ctx, tx, c, listID)
@@ -380,8 +380,8 @@ func (s *Service) SetHolding(ctx context.Context, c policy.Caller, listID string
 			return policy.ErrNotFound
 		}
 		tag, err := tx.Exec(ctx,
-			`UPDATE collab.list_members SET holds_at = CASE WHEN $4 THEN COALESCE(holds_at, now()) END
-			 WHERE tenant_id = $1 AND list_id = $2 AND user_id = $3 AND (holds_at IS NULL) = $4`, c.TenantID, listID, c.UserID, agree)
+			`UPDATE collab.work_group_members SET holds_at = CASE WHEN $4 THEN COALESCE(holds_at, now()) END
+			 WHERE tenant_id = $1 AND work_group_id = $2 AND user_id = $3 AND (holds_at IS NULL) = $4`, c.TenantID, listID, c.UserID, agree)
 		if err != nil {
 			return fmt.Errorf("set holding: %w", err)
 		}
@@ -397,31 +397,31 @@ func (s *Service) SetHolding(ctx context.Context, c policy.Caller, listID string
 			notify = []string{wf.Lead}
 		}
 		return activity.Record(ctx, tx, c, activity.Change{
-			Kind: "list.holding_changed", Detail: map[string]any{"list_id": listID, "user_id": c.UserID, "agreed": agree}, Notify: notify,
+			Kind: "work_group.holding_changed", Detail: map[string]any{"work_group_id": listID, "user_id": c.UserID, "agreed": agree}, Notify: notify,
 		})
 	})
 }
 
-// memberRoles returns each list member's role.
+// memberRoles returns each work group member's role.
 func memberRoles(ctx context.Context, tx pgx.Tx, tenantID, listID string) (map[string]string, error) {
-	rows, err := tx.Query(ctx, "SELECT user_id, role FROM collab.list_members WHERE tenant_id = $1 AND list_id = $2", tenantID, listID)
+	rows, err := tx.Query(ctx, "SELECT user_id, role FROM collab.work_group_members WHERE tenant_id = $1 AND work_group_id = $2", tenantID, listID)
 	if err != nil {
-		return nil, fmt.Errorf("read list members: %w", err)
+		return nil, fmt.Errorf("read work group members: %w", err)
 	}
 	roles := map[string]string{}
 	var id, role string
 	if _, err := pgx.ForEachRow(rows, []any{&id, &role}, func() error { roles[id] = role; return nil }); err != nil {
-		return nil, fmt.Errorf("read list members: %w", err)
+		return nil, fmt.Errorf("read work group members: %w", err)
 	}
 	return roles, nil
 }
 
-// KeepWorkflow keeps a list's workflow on its members after someone left the
+// KeepWorkflow keeps a work group's workflow on its members after someone left the
 // list or stopped owning it. A lead who is no longer an owner gives way to the
-// person who has owned the list longest, who is told. A holder no longer on the
+// person who has owned the work group longest, who is told. A holder no longer on the
 // list leaves each stage that has other holders; a stage whose only holder
-// left keeps them, so its items go to the lead, as the list page warns. The
-// caller holds the list's lock.
+// left keeps them, so its items go to the lead, as the work group page warns. The
+// caller holds the work group's lock.
 func KeepWorkflow(ctx context.Context, tx pgx.Tx, c policy.Caller, listID string) error {
 	wf, err := ReadWorkflow(ctx, tx, c.TenantID, listID)
 	if err != nil || wf == nil {
@@ -431,19 +431,19 @@ func KeepWorkflow(ctx context.Context, tx pgx.Tx, c policy.Caller, listID string
 	if err != nil {
 		return err
 	}
-	detail := map[string]any{"list_id": listID, "reason": "members_changed"}
+	detail := map[string]any{"work_group_id": listID, "reason": "members_changed"}
 	var notify []string
 	lead := wf.Lead
 	if roles[lead] != RoleOwner {
 		err := tx.QueryRow(ctx,
-			`SELECT user_id FROM collab.list_members WHERE tenant_id = $1 AND list_id = $2 AND role = 'owner' AND user_id NOT LIKE 'acc\_%'
+			`SELECT user_id FROM collab.work_group_members WHERE tenant_id = $1 AND work_group_id = $2 AND role = 'owner' AND user_id NOT LIKE 'acc\_%'
 			 ORDER BY created_at, user_id LIMIT 1`, c.TenantID, listID).Scan(&lead)
 		if errors.Is(err, pgx.ErrNoRows) {
-			// No person owns the list: the admin queue gives it an owner, who
+			// No person owns the work group: the admin queue gives it an owner, who
 			// becomes the lead then.
 			lead = wf.Lead
 		} else if err != nil {
-			return fmt.Errorf("read list owners: %w", err)
+			return fmt.Errorf("read work group owners: %w", err)
 		} else {
 			detail["lead_from"], detail["lead"] = wf.Lead, lead
 			notify = []string{lead}
@@ -478,14 +478,14 @@ func KeepWorkflow(ctx context.Context, tx pgx.Tx, c policy.Caller, listID string
 		return fmt.Errorf("encode stages: %w", err)
 	}
 	if _, err := tx.Exec(ctx,
-		`UPDATE collab.list_workflows SET version = version + 1, stages = $3, lead_id = $4, updated_by = $5, updated_at = now()
-		 WHERE tenant_id = $1 AND list_id = $2`, c.TenantID, listID, stages, lead, c.UserID); err != nil {
+		`UPDATE collab.work_group_workflows SET version = version + 1, stages = $3, lead_id = $4, updated_by = $5, updated_at = now()
+		 WHERE tenant_id = $1 AND work_group_id = $2`, c.TenantID, listID, stages, lead, c.UserID); err != nil {
 		return fmt.Errorf("keep workflow: %w", err)
 	}
-	return activity.Record(ctx, tx, c, activity.Change{Kind: "list.workflow_changed", Detail: detail, Notify: notify})
+	return activity.Record(ctx, tx, c, activity.Change{Kind: "work_group.workflow_changed", Detail: detail, Notify: notify})
 }
 
-// leaveWorkflow takes the list's items at a stage not in kept off the
+// leaveWorkflow takes the work group's items at a stage not in kept off the
 // workflow. They stay with their holders, and their history says why.
 func leaveWorkflow(ctx context.Context, tx pgx.Tx, c policy.Caller, listID string, kept []string) error {
 	if kept == nil {
@@ -494,7 +494,7 @@ func leaveWorkflow(ctx context.Context, tx pgx.Tx, c policy.Caller, listID strin
 	rows, err := tx.Query(ctx,
 		`UPDATE collab.work_items i SET stage = NULL, rounds = 0, version = i.version + 1, updated_at = now()
 		 FROM (SELECT id, stage FROM collab.work_items
-		       WHERE tenant_id = $1 AND list_id = $2 AND stage IS NOT NULL AND NOT stage = ANY($3::text[]) FOR NO KEY UPDATE) o
+		       WHERE tenant_id = $1 AND work_group_id = $2 AND stage IS NOT NULL AND NOT stage = ANY($3::text[]) FOR NO KEY UPDATE) o
 		 WHERE i.tenant_id = $1 AND i.id = o.id
 		 RETURNING i.id, o.stage`, c.TenantID, listID, kept)
 	if err != nil {

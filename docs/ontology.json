@@ -1,6 +1,6 @@
 {
   "module": "collab",
-  "version": 2,
+  "version": 3,
   "object_types": {
     "comment": {
       "label": "Comment",
@@ -33,58 +33,6 @@
         }
       },
       "links": {}
-    },
-    "list": {
-      "label": "List",
-      "label_zh": "清单",
-      "description": "A shared list of tasks that its members manage together, often a team's. A member can take any unowned task on it.",
-      "title": "name",
-      "implements": [],
-      "properties": {
-        "archived": {
-          "type": "boolean",
-          "name": "Archived",
-          "name_zh": "已归档"
-        },
-        "created_at": {
-          "type": "timestamp",
-          "name": "Created",
-          "name_zh": "创建时间"
-        },
-        "name": {
-          "type": "string",
-          "name": "Name",
-          "name_zh": "名称"
-        },
-        "role": {
-          "type": "enum",
-          "name": "Your role",
-          "name_zh": "你的角色",
-          "values": [
-            "owner",
-            "member"
-          ],
-          "derived": true,
-          "description": "The user's role on the list: an owner manages it and its members; a member works on its tasks."
-        }
-      },
-      "links": {
-        "items": {
-          "to": "collab:work_item",
-          "many": true,
-          "name": "Tasks",
-          "name_zh": "任务"
-        },
-        "members": {
-          "to": "auth:user",
-          "many": true,
-          "name": "Members",
-          "name_zh": "成员"
-        }
-      },
-      "text_search": [
-        "name"
-      ]
     },
     "offer": {
       "label": "Hand-off",
@@ -153,6 +101,58 @@
       },
       "links": {}
     },
+    "work_group": {
+      "label": "Work group",
+      "label_zh": "工作小组",
+      "description": "A work group: a shared set of tasks that its members, people and agent teammates, manage together. A member can take any unowned task in it.",
+      "title": "name",
+      "implements": [],
+      "properties": {
+        "archived": {
+          "type": "boolean",
+          "name": "Archived",
+          "name_zh": "已归档"
+        },
+        "created_at": {
+          "type": "timestamp",
+          "name": "Created",
+          "name_zh": "创建时间"
+        },
+        "name": {
+          "type": "string",
+          "name": "Name",
+          "name_zh": "名称"
+        },
+        "role": {
+          "type": "enum",
+          "name": "Your role",
+          "name_zh": "你的角色",
+          "values": [
+            "owner",
+            "member"
+          ],
+          "derived": true,
+          "description": "The user's role on the work group: an owner manages it and its members; a member works on its tasks."
+        }
+      },
+      "links": {
+        "items": {
+          "to": "collab:work_item",
+          "many": true,
+          "name": "Tasks",
+          "name_zh": "任务"
+        },
+        "members": {
+          "to": "auth:user",
+          "many": true,
+          "name": "Members",
+          "name_zh": "成员"
+        }
+      },
+      "text_search": [
+        "name"
+      ]
+    },
     "work_item": {
       "label": "Task",
       "label_zh": "任务",
@@ -204,12 +204,6 @@
           "derived": true,
           "description": "true when the item is still to do or doing and its deadline is within the next 24 hours."
         },
-        "list": {
-          "type": "ref",
-          "name": "List",
-          "name_zh": "清单",
-          "to": "collab:list"
-        },
         "overdue": {
           "type": "boolean",
           "name": "Overdue",
@@ -243,11 +237,11 @@
             "creator",
             "collaborator",
             "recipient",
-            "list_member",
+            "work_group_member",
             "manager"
           ],
           "derived": true,
-          "description": "The user's own tie to the item: owner, creator, collaborator, recipient of an offer, list member, or manager of its owner. Filter on it for my tasks."
+          "description": "The user's own tie to the item: owner, creator, collaborator, recipient of an offer, work group member, or manager of its owner. Filter on it for my tasks."
         },
         "state": {
           "type": "enum",
@@ -291,6 +285,12 @@
           "type": "timestamp",
           "name": "Updated",
           "name_zh": "更新时间"
+        },
+        "work_group": {
+          "type": "ref",
+          "name": "Work group",
+          "name_zh": "工作小组",
+          "to": "collab:work_group"
         },
         "working": {
           "type": "integer",

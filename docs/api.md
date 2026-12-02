@@ -3,7 +3,7 @@ title: "t10-collab API"
 audience: consumer
 kind: reference
 status: current
-summary: "t10-collab routes, agent tools at /mcp, and the events it posts: work items, offers, lists and types."
+summary: "t10-collab routes, agent tools at /mcp, and the events it posts: work items, offers, work groups and types."
 ---
 
 # t10-collab API
@@ -24,7 +24,7 @@ Every route except `/mcp`, `/internal/v1/attention` and the health checks takes 
 ## Conventions
 
 - **JSON** both ways, with bodies up to 1 MiB. Times are RFC 3339.
-- **IDs** carry a prefix: `wi_` work items, `ofr_` offers, `lst_` lists, `usr_` people, `acc_` agent accounts.
+- **IDs** carry a prefix: `wi_` work items, `ofr_` offers, `lst_` work groups, `usr_` people, `acc_` agent accounts.
 - **Errors** look like `{"error": "<code>", "message": "<words for a person>"}`. See [Error codes](#error-codes).
 - **Not found or forbidden.** An item the caller can't see answers `404`, the same as a missing one. One they can see, but can't change the way they asked, answers `403`.
 - **Paging.** Lists take `limit` (1 to 200, default 50) and `cursor`, and return `next_cursor`, which is empty on the last page.
@@ -38,16 +38,16 @@ Users see these as "tasks".
 
 | Method and path | Does |
 | --- | --- |
-| `POST /v1/work-items` | Create an item owned by the caller. With `send`, also send it. With `list_id`, put it on a list the caller is on, and with `unowned: true` leave it there for any member to claim. `type`, `fields` and `subject_ref` make it a module's [typed item](types.md) |
-| `GET /v1/work-items` | Items the caller can see. Filters: `view` (`owned`, `sent`, `collaborating`, `list` with `list`, `reports`, `claimable`, `asked`: items with a question open to the caller), `status` (`todo`, `doing`, `done`, `cancelled`, or `open` for the first two), `q` (title contains), `due_from`, `due_before`, `type`, `module`, `subject` |
-| `GET /v1/work-items/{id}` | One item, plus `can` (what the caller may do), `moves` (a typed item's transitions the caller may take now), `pending_offers`, `working` (agents expected to act on it now), `mention` (the latest comment that named the caller) and, on a list with a workflow, `workflow` |
+| `POST /v1/work-items` | Create an item owned by the caller. With `send`, also send it. With `work_group_id`, put it on a work group the caller is on, and with `unowned: true` leave it there for any member to claim. `type`, `fields` and `subject_ref` make it a module's [typed item](types.md) |
+| `GET /v1/work-items` | Items the caller can see. Filters: `view` (`owned`, `sent`, `collaborating`, `work_group` with `work_group`, `reports`, `claimable`, `asked`: items with a question open to the caller), `status` (`todo`, `doing`, `done`, `cancelled`, or `open` for the first two), `q` (title contains), `due_from`, `due_before`, `type`, `module`, `subject` |
+| `GET /v1/work-items/{id}` | One item, plus `can` (what the caller may do), `moves` (a typed item's transitions the caller may take now), `pending_offers`, `working` (agents expected to act on it now), `mention` (the latest comment that named the caller) and, on a work group with a workflow, `workflow` |
 | `PATCH /v1/work-items/{id}` | Change `title`, `description`, `priority`, `status`, `due_at` (null clears it) or `fields` (merged; null clears a key). Needs `version` |
 | `GET /v1/types` | The [item types](types.md) in the caller's tenant, `collab.task` first, so a client can draw any item's fields |
-| `DELETE /v1/work-items/{id}` | Soft delete, for any owner, or the creator of an unowned list item |
+| `DELETE /v1/work-items/{id}` | Soft delete, for any owner, or the creator of an unowned work group item |
 | `GET /v1/work-items/{id}/events` | Its history, oldest first |
-| `POST /v1/work-items/{id}/claim` | Claim an unowned list item |
+| `POST /v1/work-items/{id}/claim` | Claim an unowned work group item |
 | `POST /v1/work-items/{id}/transition` | Take a typed item's transition: `{transition, note?, payload?, version?}`. The item read's `moves` lists those the caller may take |
-| `PUT /v1/work-items/{id}/list` | Put an item the caller owns on a list, or take it off with `list_id: ""` |
+| `PUT /v1/work-items/{id}/work-group` | Put an item the caller owns on a work group, or take it off with `work_group_id: ""` |
 | `DELETE /v1/work-items/{id}/owners/me` | Stop being an owner. The last owner can't (`409 last_owner`) |
 | `PUT`, `DELETE /v1/work-items/{id}/collaborators/{user}` | Add or remove a collaborator |
 | `GET`, `POST /v1/work-items/{id}/comments` | Read comments, oldest first, or add one: `{body, mentions?}`. `mentions` are user IDs to tell, who must be able to read the item |
@@ -97,18 +97,18 @@ Accept and decline answer with the offer and `item`: the item's `status`, `state
 
 ## Workflows
 
-A list may carry a workflow: stages, each with holders, that items move through. [`workflows.md`](workflows.md) has the rules.
+A work group may carry a workflow: stages, each with holders, that items move through. [`workflows.md`](workflows.md) has the rules.
 
 | Method and path | Does |
 | --- | --- |
-| `PUT /v1/lists/{id}/workflow` | Set it, as a list owner: `{stages, rounds?, lead?, auto_start?}`. A stage is `{id?, name, holders, skip_when?, on_changes?, guide?, outputs?}`, and `outputs` is `{properties, order?, required?}` in the form item types' fields take, plus the kind `link`, at most 12. Bad outputs answer `400 invalid_workflow` |
-| `DELETE /v1/lists/{id}/workflow` | Remove it. Items stay with their holders |
-| `POST /v1/work-items/{id}/stage` | Start an item on the workflow, or, as a list owner, put it at `stage`. Its rounds start over |
+| `PUT /v1/work-groups/{id}/workflow` | Set it, as a work group owner: `{stages, rounds?, lead?, auto_start?}`. A stage is `{id?, name, holders, skip_when?, on_changes?, guide?, outputs?}`, and `outputs` is `{properties, order?, required?}` in the form item types' fields take, plus the kind `link`, at most 12. Bad outputs answer `400 invalid_workflow` |
+| `DELETE /v1/work-groups/{id}/workflow` | Remove it. Items stay with their holders |
+| `POST /v1/work-items/{id}/stage` | Start an item on the workflow, or, as a work group owner, put it at `stage`. Its rounds start over |
 | `POST /v1/work-items/{id}/advance` | Finish the caller's stage: `{result: "pass" or "changes", note?, to?, output?}`. `changes` needs a `note`, and `to` passes over stages that may be skipped. A `pass` gives the stage's outputs by key, and one that doesn't do answers `400 output_invalid` with `fields`, each key as `missing`, `invalid` or `unknown`. A link output joins the item's links |
 | `GET /v1/work-items/{id}/handoffs` | The item's hand-offs, oldest first: each move with its stages, result, round, who, note and output |
 | `GET /v1/work-items/{id}/brief` | What a holder reads to start, in one bounded read. See [workflows.md](workflows.md#the-brief) |
-| `PUT`, `DELETE /v1/lists/{id}/charter` | Set the list's charter, `{text}` of at most 8 KiB, or clear it, as a list owner |
-| `PUT`, `DELETE /v1/lists/{id}/holding` | A plain list member agrees to hold stages, or stops |
+| `PUT`, `DELETE /v1/work-groups/{id}/charter` | Set the work group's charter, `{text}` of at most 8 KiB, or clear it, as a work group owner |
+| `PUT`, `DELETE /v1/work-groups/{id}/holding` | A plain work group member agrees to hold stages, or stops |
 
 ## Questions
 
@@ -121,16 +121,16 @@ An owner of an item asks a member who can read it, keeping the item. [`questions
 | `POST /v1/questions/{id}/answer` | Answer, as the one asked: `{answer}`. A question no longer open answers `409 not_open` |
 | `DELETE /v1/questions/{id}` | Withdraw an open question, as its asker |
 
-## Lists
+## Work groups
 
 | Method and path | Does |
 | --- | --- |
-| `GET /v1/lists` | The lists the caller is on, with `counts` and `has_workflow`. `archived=true` lists archived ones |
-| `POST /v1/lists` | Create one: `{name, client_ref?}`. The caller owns it. A retry with the same `client_ref` returns the list the first call made |
-| `GET /v1/lists/{id}` | One list with its `members`, `workflow` and `charter` |
-| `PATCH /v1/lists/{id}` | `{name?, archived?, org_unit_id?}`. A unit link fills its members from that org unit, and `""` clears it |
-| `PUT /v1/lists/{id}/members/{user}` | Add a member, or change their `role` (`owner` or `member`) |
-| `DELETE /v1/lists/{id}/members/{user}` | Remove a member as a list owner, or leave as yourself. A member who comes from the unit link answers `409 managed_by_unit` |
+| `GET /v1/work-groups` | The work groups the caller is on, with `counts` and `has_workflow`. `archived=true` lists archived ones |
+| `POST /v1/work-groups` | Create one: `{name, client_ref?}`. The caller owns it. A retry with the same `client_ref` returns the work group the first call made |
+| `GET /v1/work-groups/{id}` | One work group with its `members`, `workflow` and `charter` |
+| `PATCH /v1/work-groups/{id}` | `{name?, archived?, org_unit_id?}`. A unit link fills its members from that org unit, and `""` clears it |
+| `PUT /v1/work-groups/{id}/members/{user}` | Add a member, or change their `role` (`owner` or `member`) |
+| `DELETE /v1/work-groups/{id}/members/{user}` | Remove a member as a work group owner, or leave as yourself. A member who comes from the unit link answers `409 managed_by_unit` |
 
 ## People, units and notifications
 
@@ -151,12 +151,12 @@ These need a tenant admin, or a member holding `work:admin` from `auth-server`.
 | Method and path | Does |
 | --- | --- |
 | `PUT /v1/admin/settings` | `{manager_visibility, question_wait_minutes?, agent_question_wait_minutes?}`. `manager_visibility` is `none`, `direct_reports` or `all_reports`, which decides what a manager sees with `view=reports`. The waits, 24 hours and 1 hour by default, are how long a question to a person or an agent waits before it goes to the lead or the asker's manager |
-| `GET`, `PUT /v1/admin/agents/{user}/intake` | Who may offer work to an agent account: `{everyone?, units?, lists?}`. With nothing set, only its reporting line can give it work |
-| `GET /v1/admin/intake-lists` | Every shared list by name, for picking intake lists |
+| `GET`, `PUT /v1/admin/agents/{user}/intake` | Who may offer work to an agent account: `{everyone?, units?, work_groups?}`. With nothing set, only its reporting line can give it work |
+| `GET /v1/admin/intake-work-groups` | Every work group by name, for picking intake work groups |
 | `GET /v1/admin/departures` | Items nobody can act on, because owners left or were suspended |
 | `POST /v1/admin/departures/{item}/reassign` | Give a queued item a new owner: `{to}` |
-| `GET /v1/admin/departures/lists` | Lists nobody can manage |
-| `POST /v1/admin/departures/lists/{id}/owner` | Give a queued list a new owner: `{to}` |
+| `GET /v1/admin/departures/work-groups` | Work groups nobody can manage |
+| `POST /v1/admin/departures/work-groups/{id}/owner` | Give a queued work group a new owner: `{to}` |
 
 ## Module contract
 
@@ -170,7 +170,7 @@ These need a tenant admin, or a member holding `work:admin` from `auth-server`.
 
 ## Ontology
 
-Collab serves the workspace's ontology contract (`contracts/ontology/README.md`) over its tasks, lists, comments and offers, with the routes the contract names: `GET /v1/ontology`, `GET /v1/objects/{type}/{id}`, `POST /v1/objects/{type}/search`, `GET /v1/objects/{type}/{id}/links/{link}`, `POST /v1/objects/resolve`, `POST /v1/actions/{action}/validate` and `/apply`, `GET /v1/undo` and `POST /v1/undo/{id}`, `GET /v1/done`, and `GET /v1/proposals` with `POST /v1/proposals/{id}/confirm` and `/dismiss`. What it declares, who reads what, and each action's tier are in [ontology.md](ontology.md); the core descriptor is pinned in [ontology.json](ontology.json).
+Collab serves the workspace's ontology contract (`contracts/ontology/README.md`) over its tasks, work groups, comments and offers, with the routes the contract names: `GET /v1/ontology`, `GET /v1/objects/{type}/{id}`, `POST /v1/objects/{type}/search`, `GET /v1/objects/{type}/{id}/links/{link}`, `POST /v1/objects/resolve`, `POST /v1/actions/{action}/validate` and `/apply`, `GET /v1/undo` and `POST /v1/undo/{id}`, `GET /v1/done`, and `GET /v1/proposals` with `POST /v1/proposals/{id}/confirm` and `/dismiss`. What it declares, who reads what, and each action's tier are in [ontology.md](ontology.md); the core descriptor is pinned in [ontology.json](ontology.json).
 
 ## Agent tools (MCP)
 
@@ -189,8 +189,8 @@ A result's text is JSON inside one `<module_record>` tag, which marks it as data
 | Tool | Action | Arguments | Does |
 | --- | --- | --- | --- |
 | `work_describe` | `work:read` | none | The [ontology](ontology.md): object types, properties, actions and their tiers, with the tenant's item types |
-| `work_search` | `work:read` | `type`, `filter?`, `q?`, `sort?`, `limit?`, `cursor?` | Search tasks, lists, comments or offers, with `total` counting every match. "My overdue tasks" is `relation eq owner` and `overdue eq true`; "the tasks about this deal" is `about eq` its reference; `q` finds text in titles and descriptions |
-| `work_get` | `work:read` | `ref`, `sources?` | One object, with `titles` naming the people, lists and tasks it points at, each link's total and first 5 objects, and the actions on it and whether each is allowed now |
+| `work_search` | `work:read` | `type`, `filter?`, `q?`, `sort?`, `limit?`, `cursor?` | Search tasks, work groups, comments or offers, with `total` counting every match. "My overdue tasks" is `relation eq owner` and `overdue eq true`; "the tasks about this deal" is `about eq` its reference; `q` finds text in titles and descriptions |
+| `work_get` | `work:read` | `ref`, `sources?` | One object, with `titles` naming the people, work groups and tasks it points at, each link's total and first 5 objects, and the actions on it and whether each is allowed now |
 | `work_links` | `work:read` | `ref`, `link`, `limit?`, `cursor?` | Page one link of an object, such as a task's comments or owners |
 | `work_propose` | `work:propose` | `action`, `object?`, `params` | Draft an action for the person to confirm in Workbench |
 | `work_activity` | `work:read` | none | The person's drafts still waiting, and what assistants did for them in the last 7 days, with undo IDs while they last |
@@ -200,7 +200,7 @@ A result's text is JSON inside one `<module_record>` tag, which marks it as data
 | `work_history` | `work:read` | `id`, paging | History, oldest first |
 | `work_brief` | `work:read`, teammates only | `id` | What it needs to act on an item, in one read: start here |
 | `work_workflow` | `work:read`, teammates only | `id` | Where an item is on its workflow, and a typed item's `moves` and `version` |
-| `work_create` | `work:write`, teammates only | `title`, `description?`, `priority?`, `due_at?`, `list_id?`, `unowned?`, `type?`, `fields?`, `subject_ref?` | Create an item the teammate owns |
+| `work_create` | `work:write`, teammates only | `title`, `description?`, `priority?`, `due_at?`, `work_group_id?`, `unowned?`, `type?`, `fields?`, `subject_ref?` | Create an item the teammate owns |
 | `work_update` | `work:write`, teammates only | `id`, `version`, and fields to change | Edit fields or status |
 | `work_comment` | `work:write`, teammates only | `id`, `body`, `mentions?` | Comment, telling people on the item |
 | `work_link` | `work:write`, teammates only | `id`, `url`, `title?`, `kind?` | Add a link |
@@ -211,9 +211,9 @@ A result's text is JSON inside one `<module_record>` tag, which marks it as data
 | `work_transition` | `work:write`, teammates only | `id`, `transition`, `note?`, `payload?`, `version?` | Take a typed item's transition |
 | `work_accept` | `work:send`, teammates only | `offer_id` | Accept an offer |
 | `work_decline` | `work:send`, teammates only | `offer_id`, `note` | Decline an offer |
-| `work_claim` | `work:write`, teammates only | `id` | Claim an unowned list item |
+| `work_claim` | `work:write`, teammates only | `id` | Claim an unowned work group item |
 
-The list is the same for every caller, as the ontology contract has it. A teammate's tools take an `id` or `offer_id` either plain or as the reference the generated tools answer, such as `collab:work_item:wi_3c1…`.
+The work group is the same for every caller, as the ontology contract has it. A teammate's tools take an `id` or `offer_id` either plain or as the reference the generated tools answer, such as `collab:work_item:wi_3c1…`.
 
 "Teammates only" means the token's principal must be an agent account (`acc_…`), acting on its own items under its own rights; anyone else is told to draft with `work_propose`. An assistant acting for a person reads and drafts, and the person confirms: it holds `work:read`, `work:propose` and `work:act`, and `work:apply` while the person lets it act without asking (auth-server keeps that on the grant's chain only while they do), and a teammate's run holds `work:read`, `work:write` and `work:send`. A grant with constraints is refused, because collab defines none.
 
@@ -232,13 +232,24 @@ For each change that concerns an agent account, collab posts an event to `t10-au
 
 | Field | Means |
 | --- | --- |
-| `kind` | `work.offered`, `work.assigned` (assignments, reassignments and workflow moves), `work.accepted`, `work.declined`, `work.commented`, `list.item_added`, `work.asked` (a question to it, or one re-addressed to it) or `work.answered` (the answer to its question) |
+| `kind` | `work.offered`, `work.assigned` (assignments, reassignments and workflow moves), `work.accepted`, `work.declined`, `work.commented`, `work_group.item_added` (until the old names go, also sent as `list.item_added` for the same event: see [Old names](#old-names)), `work.asked` (a question to it, or one re-addressed to it) or `work.answered` (the answer to its question) |
 | `for` | The agent account it concerns |
 | `actor` | Who made the change, a person or an agent |
 | `cause_grant`, `cause_chain` | When an agent made it: the grant of its tool call, and that grant's chain, root first |
 | `hops` | Agent sends, or agent comments if more, on the item since a person last acted. Questions and answers neither count nor reset them |
 
 The payload holds IDs only. A run reads the item through its own tools.
+
+## Old names
+
+A work group was called a list until `rename-list-to-work-group`. For one release collab still reads the old names and answers with both, so a client or agent made before it keeps working:
+
+- `/v1/lists/...`, `/v1/work-items/{id}/list`, `/v1/admin/departures/lists/...` and `/v1/admin/intake-lists` answer as their `work-groups` routes.
+- In requests, at any depth, the keys `list_id`, `from_list_id` and `lists` are read as `work_group_id`, `from_work_group_id` and `work_groups`; the query parameter `list` as `work_group`; `view=list` as `view=work_group`; `collab:list:<id>` as `collab:work_group:<id>`; `list_member` as `work_group_member`; and an object type `list` as `work_group`. When a request sends both names, the new one wins.
+- Answers carry `list_id`, `from_list_id` and `lists` beside each new key.
+- `list.item_added` is sent beside `work_group.item_added`, so an intake automation that names the old kind keeps firing. Workbench swaps it for the new one when it brings a teammate up to date.
+
+Each request that used an old name is logged as `deprecated_name`, with the names, the path and the client's User-Agent. Once a release passes with none, `remove-list-aliases` removes them.
 
 ## Error codes
 
@@ -251,17 +262,17 @@ The payload holds IDs only. A run reads the item through its own tools.
 | `invalid_request` | 400 | A malformed body, a bad field, or a bad cursor |
 | `invalid_workflow` | 400 | A stage's outputs aren't valid |
 | `output_invalid` | 400 | A pass's output is missing a required field, has a value that doesn't fit, or a key the stage doesn't have; `fields` names each |
-| `invalid_recipient`, `invalid_unit`, `not_on_list`, `holder_not_accepting` | 422 | The named person, unit or holder can't be used here |
+| `invalid_recipient`, `invalid_unit`, `not_on_work_group`, `holder_not_accepting` | 422 | The named person, unit or holder can't be used here |
 | `version_conflict` | 409 | Someone changed the item since it was read |
-| `last_owner`, `last_list_owner` | 409 | The item or list would have no owner |
+| `last_owner`, `last_work_group_owner` | 409 | The item or work group would have no owner |
 | `already_owner`, `already_owned` | 409 | Nothing to do: they own it, or someone claimed it first |
-| `item_closed`, `list_archived` | 409 | It's done, cancelled or archived |
-| `managed_by_unit` | 409 | The member comes from the list's unit link |
+| `item_closed`, `work_group_archived` | 409 | It's done, cancelled or archived |
+| `managed_by_unit` | 409 | The member comes from the work group's unit link |
 | `offer_exists`, `offer_not_pending`, `client_ref_reused` | 409 | An offer is already pending, it's already answered, or the `client_ref` was used for something else |
 | `not_on_workflow`, `no_way_back`, `cant_skip` | 409 | Workflow moves that don't apply |
 | `question_open`, `not_open` | 409 | The asker already waits on an answer on this item; the question was answered, withdrawn or closed first |
 | `too_many_links` | 409 | The item has 20 links |
-| `not_for_type` | 409 | The item's type doesn't allow it, such as a list or collaborator on a `participants` item |
+| `not_for_type` | 409 | The item's type doesn't allow it, such as a work group or collaborator on a `participants` item |
 | `unknown_type` | 422 | No such item type in this tenant |
 | `transition_not_allowed`, `typed_item_not_on_workflow` | 409 | The item's type has no such move from its state for the caller, or its states keep it off workflows |
 | `requirements_unmet` | 422 | A field, payload or note the move needs is empty |

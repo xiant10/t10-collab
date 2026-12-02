@@ -4,14 +4,17 @@ import (
 	"context"
 	"io/fs"
 	"os"
+	"regexp"
+	"strings"
 	"testing"
 	"testing/fstest"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/xiant10/t10-modkit/pgdb"
 )
 
 // TestTeamHandoffsMigrateOverExistingWorkflows applies the migrations before
-// hand-offs and questions, saves a list with a workflow and an item at a
+// hand-offs and questions, saves a work group with a workflow and an item at a
 // stage, then applies the rest: the rows stay, and the new tables are empty.
 func TestTeamHandoffsMigrateOverExistingWorkflows(t *testing.T) {
 	url := os.Getenv("TEST_DATABASE_URL")
@@ -67,11 +70,142 @@ func TestTeamHandoffsMigrateOverExistingWorkflows(t *testing.T) {
 	if err := pool.QueryRow(ctx,
 		`SELECT i.stage, l.charter, (SELECT count(*) FROM collab.handoffs), (SELECT count(*) FROM collab.questions),
 		        (SELECT question_wait_minutes FROM collab.tenant_settings WHERE tenant_id = 't')
-		 FROM collab.work_items i JOIN collab.lists l ON l.tenant_id = i.tenant_id AND l.id = i.list_id WHERE i.id = 'wi_1'`).
+		 FROM collab.work_items i JOIN collab.work_groups l ON l.tenant_id = i.tenant_id AND l.id = i.work_group_id WHERE i.id = 'wi_1'`).
 		Scan(&stage, &charter, &handoffs, &questions, &wait); err != nil {
 		t.Fatal(err)
 	}
 	if stage != "stg_build" || charter != "" || handoffs != 0 || questions != 0 || wait != 1440 {
 		t.Errorf("after migrating: stage %q, charter %q, %d hand-offs, %d questions, wait %d", stage, charter, handoffs, questions, wait)
+	}
+}
+
+// migrateBefore drops collab and applies the migrations before first.
+func migrateBefore(t *testing.T, first string) (*pgxpool.Pool, context.Context) {
+	t.Helper()
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		if os.Getenv("CI") != "" {
+			t.Fatal("TEST_DATABASE_URL not set")
+		}
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool, err := Open(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	if _, err := pool.Exec(ctx, "DROP SCHEMA IF EXISTS collab CASCADE"); err != nil {
+		t.Fatal(err)
+	}
+	before := fstest.MapFS{}
+	names, err := fs.Glob(migrations, "migrations/*.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range names {
+		if name >= first {
+			continue
+		}
+		data, err := fs.ReadFile(migrations, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before[name] = &fstest.MapFile{Data: data}
+	}
+	if err := pgdb.Migrate(ctx, pool, pgdb.Migrations{FS: before, Schema: "collab", Lock: migrationLock}); err != nil {
+		t.Fatal(err)
+	}
+	return pool, ctx
+}
+
+// schemaShape is collab's tables, columns, constraints and indexes by name,
+// leaving out the ontology library's own tables, which Migrate adds apart from
+// the numbered migrations.
+func schemaShape(t *testing.T, ctx context.Context, pool *pgxpool.Pool) string {
+	t.Helper()
+	var shape string
+	err := pool.QueryRow(ctx, `
+		SELECT string_agg(x, E'\n' ORDER BY x) FROM (
+		  SELECT 'column ' || table_name || '.' || column_name || ' ' || data_type FROM information_schema.columns WHERE table_schema = 'collab' AND table_name <> 'schema_migrations'
+		  UNION ALL SELECT 'constraint ' || t.relname || '.' || c.conname FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid JOIN pg_namespace n ON n.oid = t.relnamespace WHERE n.nspname = 'collab'
+		  UNION ALL SELECT 'index ' || indexname FROM pg_indexes WHERE schemaname = 'collab'
+		) s(x) WHERE x !~ '[ .]ontology_'`).Scan(&shape)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return shape
+}
+
+// TestAListBecomesAWorkGroup saves a list, its members, workflow, an item on
+// it, its history, an intake and an item type from before the rename, then
+// applies 0018: everything reads under the new names, and no name is left
+// with list in it.
+func TestAListBecomesAWorkGroup(t *testing.T) {
+	pool, ctx := migrateBefore(t, "migrations/0018")
+	for _, stmt := range []string{
+		"INSERT INTO collab.lists (tenant_id, id, name) VALUES ('t', 'lst_1', 'Payments')",
+		"INSERT INTO collab.list_members (tenant_id, list_id, user_id, role) VALUES ('t', 'lst_1', 'usr_a', 'owner')",
+		`INSERT INTO collab.list_workflows (tenant_id, list_id, stages, rounds, lead_id, updated_by)
+		 VALUES ('t', 'lst_1', '[{"id":"stg_build","name":"Build","holder":"usr_a"}]', 3, 'usr_a', 'usr_a')`,
+		"INSERT INTO collab.work_items (tenant_id, id, title, creator_id, list_id) VALUES ('t', 'wi_1', 'Refunds', 'usr_a', 'lst_1')",
+		`INSERT INTO collab.events (tenant_id, id, actor_user_id, kind, detail) VALUES ('t', 'evt_1', 'usr_a', 'list.created', '{"list_id": "lst_1"}')`,
+		`INSERT INTO collab.events (tenant_id, id, item_id, actor_user_id, kind, detail)
+		 VALUES ('t', 'evt_2', 'wi_1', 'usr_a', 'item.list_changed', '{"list_id": "lst_1", "from_list_id": "", "ref": "collab:list:lst_1"}')`,
+		`INSERT INTO collab.events (tenant_id, id, item_id, actor_user_id, kind, detail) VALUES ('t', 'evt_3', 'wi_1', 'usr_a', 'workflow.left', '{"reason": "list_changed"}')`,
+		"INSERT INTO collab.agent_intake (tenant_id, user_id, lists, updated_by) VALUES ('t', 'acc_a', '{lst_1}', 'usr_a')",
+		`INSERT INTO collab.types (tenant_id, id, module, version, definition) VALUES ('', 'sales.x', 'sales', 1, '{"states": [{"by": "list_member"}]}')`,
+	} {
+		if _, err := pool.Exec(ctx, stmt); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	shape := schemaShape(t, ctx, pool)
+	if err := Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	var kinds, details, intake, definition string
+	var members, workflows, items int
+	err := pool.QueryRow(ctx, `
+		SELECT (SELECT string_agg(kind, ',' ORDER BY id) FROM collab.events),
+		       (SELECT string_agg(detail::text, ',' ORDER BY id) FROM collab.events),
+		       (SELECT array_to_string(work_groups, ',') FROM collab.agent_intake),
+		       (SELECT definition::text FROM collab.types),
+		       (SELECT count(*) FROM collab.work_group_members WHERE work_group_id = 'lst_1'),
+		       (SELECT count(*) FROM collab.work_group_workflows WHERE work_group_id = 'lst_1'),
+		       (SELECT count(*) FROM collab.work_items i JOIN collab.work_groups g ON g.tenant_id = i.tenant_id AND g.id = i.work_group_id)`).
+		Scan(&kinds, &details, &intake, &definition, &members, &workflows, &items)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kinds != "work_group.created,item.work_group_changed,workflow.left" {
+		t.Errorf("kinds = %s", kinds)
+	}
+	if want := `{"work_group_id": "lst_1"},{"ref": "collab:work_group:lst_1", "work_group_id": "lst_1", "from_work_group_id": ""},{"reason": "work_group_changed"}`; details != want {
+		t.Errorf("details = %s", details)
+	}
+	if intake != "lst_1" || definition != `{"states": [{"by": "work_group_member"}]}` || members != 1 || workflows != 1 || items != 1 {
+		t.Errorf("intake %q, definition %s, %d members, %d workflows, %d items", intake, definition, members, workflows, items)
+	}
+	after := schemaShape(t, ctx, pool)
+	for _, line := range strings.Split(after, "\n") {
+		if regexp.MustCompile(`(^|[ ._])lists?([._ ]|$)`).MatchString(line) {
+			t.Errorf("still named list: %s", line)
+		}
+	}
+
+	// The rollback record leaves the schema as 0017 did.
+	rollback, err := os.ReadFile("../../docs/records/rename-list-to-work-group-rollback.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, string(rollback)); err != nil {
+		t.Fatal(err)
+	}
+	if back := schemaShape(t, ctx, pool); back != shape {
+		t.Errorf("after the rollback the schema differs:\nbefore:\n%s\nafter:\n%s", shape, back)
+	}
+	if err := pool.QueryRow(ctx, "SELECT string_agg(kind, ',' ORDER BY id) FROM collab.events").Scan(&kinds); err != nil || kinds != "list.created,item.list_changed,workflow.left" {
+		t.Errorf("kinds after the rollback = %s %v", kinds, err)
 	}
 }

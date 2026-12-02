@@ -265,10 +265,10 @@ func TestOnlyParticipantsReadAParticipantsItem(t *testing.T) {
 	h.wantError("carol", "GET", "/v1/work-items/"+ask+"/events", nil, http.StatusNotFound, "not_found")
 	h.wantError("carol", "GET", "/v1/work-items/"+ask+"/comments", nil, http.StatusNotFound, "not_found")
 
-	// It never reaches a list or a collaborator.
+	// It never reaches a work group or a collaborator.
 	h.wantError("ada", "PUT", "/v1/work-items/"+ask+"/collaborators/dan", nil, http.StatusConflict, "not_for_type")
-	h.wantError("ada", "PUT", "/v1/work-items/"+ask+"/list", map[string]any{"list_id": list}, http.StatusConflict, "not_for_type")
-	h.wantError("ada", "POST", "/v1/work-items", map[string]any{"title": "Ask", "type": "sales.presales", "list_id": list}, http.StatusConflict, "not_for_type")
+	h.wantError("ada", "PUT", "/v1/work-items/"+ask+"/list", map[string]any{"work_group_id": list}, http.StatusConflict, "not_for_type")
+	h.wantError("ada", "POST", "/v1/work-items", map[string]any{"title": "Ask", "type": "sales.presales", "work_group_id": list}, http.StatusConflict, "not_for_type")
 	h.want("ada", "PUT", "/v1/work-items/"+team+"/collaborators/dan", nil, http.StatusNoContent)
 
 	// The recipient reads it while the offer is pending, and not after declining.
@@ -570,19 +570,19 @@ func TestATypeWithStatesStaysOffWorkflows(t *testing.T) {
 		"id": "property.inspection", "states": map[string]any{
 			"open": map[string]any{"phase": "todo", "label": "Open"}, "closed": map[string]any{"phase": "done", "label": "Closed"}},
 		"initial":     "open",
-		"transitions": []any{map[string]any{"id": "close", "from": []string{"open"}, "to": "closed", "by": []string{"owner", "list_member"}}},
+		"transitions": []any{map[string]any{"id": "close", "from": []string{"open"}, "to": "closed", "by": []string{"owner", "work_group_member"}}},
 	})
 	if got, code := h.pushType("t10-property", inspection); got != http.StatusOK {
 		t.Fatalf("push = %d %s", got, code)
 	}
 	list := h.list("ada", "bob")
-	h.want("ada", "PUT", "/v1/lists/"+list+"/workflow", map[string]any{"stages": []any{map[string]any{"name": "Do", "holder": "ada"}}, "auto_start": true}, http.StatusOK)
-	item := h.typed("ada", map[string]any{"type": "property.inspection", "list_id": list})
+	h.want("ada", "PUT", "/v1/work-groups/"+list+"/workflow", map[string]any{"stages": []any{map[string]any{"name": "Do", "holder": "ada"}}, "auto_start": true}, http.StatusOK)
+	item := h.typed("ada", map[string]any{"type": "property.inspection", "work_group_id": list})
 	if out := h.want("ada", "GET", "/v1/work-items/"+item, nil, http.StatusOK); out["stage"] != nil {
 		t.Errorf("auto start put a typed item on the workflow: %v", out["stage"])
 	}
 	h.wantError("ada", "POST", "/v1/work-items/"+item+"/stage", map[string]any{}, http.StatusConflict, "typed_item_not_on_workflow")
-	// A list member may close it, as the type says.
+	// A work group member may close it, as the type says.
 	h.want("bob", "POST", "/v1/work-items/"+item+"/transition", map[string]any{"transition": "close"}, http.StatusOK)
 	h.wantState("ada", item, "closed", "done")
 }

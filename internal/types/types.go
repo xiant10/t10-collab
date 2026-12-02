@@ -31,7 +31,7 @@ const (
 	// VisibilityTeam is collab's own read rule, managers included.
 	VisibilityTeam = "team"
 	// VisibilityParticipants is the creator, owners and the recipient of a
-	// pending offer only: no lists, collaborators or managers.
+	// pending offer only: no work groups, collaborators or managers.
 	VisibilityParticipants = "participants"
 )
 

@@ -199,7 +199,7 @@ func (s *Service) Plan(ctx context.Context, c policy.Caller, send *Send) (Plan, 
 func (s *Service) accepts(ctx context.Context, c policy.Caller, sender people.Member, to string) error {
 	var everyone bool
 	var units, lists []string
-	err := s.pool.QueryRow(ctx, "SELECT everyone, units, lists FROM collab.agent_intake WHERE tenant_id = $1 AND user_id = $2",
+	err := s.pool.QueryRow(ctx, "SELECT everyone, units, work_groups FROM collab.agent_intake WHERE tenant_id = $1 AND user_id = $2",
 		c.TenantID, to).Scan(&everyone, &units, &lists)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotAccepting
@@ -213,10 +213,10 @@ func (s *Service) accepts(ctx context.Context, c policy.Caller, sender people.Me
 	if len(lists) > 0 {
 		var member bool
 		err := s.pool.QueryRow(ctx,
-			"SELECT EXISTS (SELECT 1 FROM collab.list_members WHERE tenant_id = $1 AND list_id = ANY($2) AND user_id = $3)",
+			"SELECT EXISTS (SELECT 1 FROM collab.work_group_members WHERE tenant_id = $1 AND work_group_id = ANY($2) AND user_id = $3)",
 			c.TenantID, lists, c.UserID).Scan(&member)
 		if err != nil {
-			return fmt.Errorf("read list members: %w", err)
+			return fmt.Errorf("read work group members: %w", err)
 		}
 		if member {
 			return nil
@@ -427,7 +427,7 @@ func changeOwners(ctx context.Context, tx pgx.Tx, c policy.Caller, o Offer) erro
 		c.TenantID, o.ItemID, o.FromUserID); err != nil {
 		return fmt.Errorf("remove owner: %w", err)
 	}
-	// A send outside the workflow takes the item off it; a list owner can put
+	// A send outside the workflow takes the item off it; a work group owner can put
 	// it back at a stage.
 	if _, err := tx.Exec(ctx, "UPDATE collab.work_items SET stage = NULL, rounds = 0 WHERE tenant_id = $1 AND id = $2 AND stage IS NOT NULL",
 		c.TenantID, o.ItemID); err != nil {

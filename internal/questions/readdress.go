@@ -50,7 +50,7 @@ func ListStuck(ctx context.Context, pool *pgxpool.Pool, tenantID string) ([]Stuc
 		       NOT EXISTS (SELECT 1 FROM collab.work_items i WHERE i.id = q.item_id AND %s)
 		FROM collab.questions q
 		JOIN collab.work_items it ON it.tenant_id = q.tenant_id AND it.id = q.item_id
-		LEFT JOIN collab.list_workflows w ON w.tenant_id = it.tenant_id AND w.list_id = it.list_id AND it.stage IS NOT NULL
+		LEFT JOIN collab.work_group_workflows w ON w.tenant_id = it.tenant_id AND w.work_group_id = it.work_group_id AND it.stage IS NOT NULL
 		LEFT JOIN collab.tenant_settings s ON s.tenant_id = q.tenant_id
 		WHERE q.tenant_id = $1 AND q.state = 'open' AND q.readdressed_at IS NULL
 		ORDER BY q.asked_at, q.id`, columns, visible),
@@ -109,14 +109,14 @@ func Readdress(ctx context.Context, tx pgx.Tx, c policy.Caller, id, to, reason s
 
 // ReaddressLost re-addresses at once, to the lead, the open questions on a
 // list's items whose recipient can no longer read the item, such as a member
-// just taken off the list. An item off the workflow waits for the sweep,
-// which reads managers. The caller holds the list's lock.
+// just taken off the work group. An item off the workflow waits for the sweep,
+// which reads managers. The caller holds the work group's lock.
 func ReaddressLost(ctx context.Context, tx pgx.Tx, c policy.Caller, listID string) error {
 	rows, err := tx.Query(ctx, fmt.Sprintf(`
 		SELECT q.id, w.lead_id FROM collab.questions q
 		JOIN collab.work_items it ON it.tenant_id = q.tenant_id AND it.id = q.item_id
-		JOIN collab.list_workflows w ON w.tenant_id = it.tenant_id AND w.list_id = it.list_id
-		WHERE q.tenant_id = $1 AND it.list_id = $2 AND it.stage IS NOT NULL AND q.state = 'open' AND q.readdressed_at IS NULL
+		JOIN collab.work_group_workflows w ON w.tenant_id = it.tenant_id AND w.work_group_id = it.work_group_id
+		WHERE q.tenant_id = $1 AND it.work_group_id = $2 AND it.stage IS NOT NULL AND q.state = 'open' AND q.readdressed_at IS NULL
 		  AND NOT EXISTS (SELECT 1 FROM collab.work_items i WHERE i.id = q.item_id AND %s)`, policy.VisibleSQL("q.tenant_id", "q.to_user_id")),
 		c.TenantID, listID)
 	if err != nil {
