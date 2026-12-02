@@ -61,6 +61,8 @@ SELECT json_build_object(
       'id', f.id, 'from', f.from_user_id, 'to', f.to_user_id, 'mode', f.mode, 'state', f.state,
       'created_at', f.created_at, 'responded_at', f.responded_at, 'expires_at', f.expires_at) ORDER BY f.created_at, f.id)
     FROM collab.offers f WHERE f.tenant_id = i.tenant_id AND f.item_id = i.id), '[]'),
+  'stalled', COALESCE((SELECT json_agg(json_build_object('agent', st.user_id, 'firing', st.firing_id, 'since', st.since, 'notified', st.notified_user_id) ORDER BY st.since, st.user_id)
+    FROM collab.stalls st WHERE st.tenant_id = i.tenant_id AND st.item_id = i.id), '[]'),
   'events', COALESCE((SELECT json_agg(json_build_object('kind', e.kind, 'actor', e.actor_user_id, 'grant', e.actor_grant_id, 'at', e.at) ORDER BY e.seq DESC)
     FROM (SELECT * FROM collab.events e WHERE e.tenant_id = i.tenant_id AND e.item_id = i.id ORDER BY e.seq DESC LIMIT $2) e), '[]')
 )

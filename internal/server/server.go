@@ -27,6 +27,7 @@ import (
 	"t10-collab/internal/policy"
 	"t10-collab/internal/questions"
 	"t10-collab/internal/roles"
+	"t10-collab/internal/stalls"
 	"t10-collab/internal/telemetry"
 	"t10-collab/internal/types"
 	"t10-collab/internal/workgroups"
@@ -47,6 +48,10 @@ const (
 	tenantTypeRoute = "/internal/v1/types/{type}/tenants/{tenant}"
 	// feedRoute is where an owning module reads the events about its types.
 	feedRoute = "/internal/v1/events"
+	// runsRoute is where t10-automations posts how a run about an item ended.
+	runsRoute = "/v1/runs"
+	// automationsService is the only service allowed to post run results.
+	automationsService = "t10-automations"
 	// attentionWindow is how far back counts look when a caller names no time.
 	attentionWindow = 24 * time.Hour
 )
@@ -54,7 +59,7 @@ const (
 // manifest tells a client this module is here and what it can rely on. Routes
 // and fields can only be added within an api_version.
 var manifest = map[string]any{
-	"id": "collab", "api_version": 1, "action_prefix": "work", "enabled": true, "features": []string{"attention", "item_types", "ontology", "auto_apply"},
+	"id": "collab", "api_version": 1, "action_prefix": "work", "enabled": true, "features": []string{"attention", "item_types", "ontology", "auto_apply", "run_results"},
 	// trigger_events are the kinds this posts to t10-automations, each about one
 	// agent account, which an automation can fire on.
 	"trigger_events": []string{
@@ -103,6 +108,8 @@ type Deps struct {
 	// AuditOpsKey is the t10-ops add-on's key for /audit routes. Empty, they
 	// answer 404.
 	AuditOpsKey string
+	// Stalls, when nil, is built from Pool.
+	Stalls *stalls.Service
 }
 
 // Server handles the API.
@@ -116,6 +123,9 @@ func New(d Deps) *Server {
 	s := &Server{Deps: d}
 	if s.Questions == nil && d.Pool != nil && d.Items != nil && d.Offers != nil {
 		s.Questions = questions.NewService(d.Pool, d.Org, d.Items, d.Offers)
+	}
+	if s.Stalls == nil && d.Pool != nil {
+		s.Stalls = stalls.NewService(d.Pool)
 	}
 	s.ontology = s.newOntology()
 	return s
@@ -222,6 +232,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle(key, telemetry.Wrap(key, http.HandlerFunc(s.handlePutType)))
 	key = "DELETE " + tenantTypeRoute
 	mux.Handle(key, telemetry.Wrap(key, http.HandlerFunc(s.handleDeleteTenantType)))
+	key = "POST " + runsRoute
+	mux.Handle(key, telemetry.Wrap(key, http.HandlerFunc(s.handleRunResult)))
 	key = "GET " + feedRoute
 	mux.Handle(key, telemetry.Wrap(key, http.HandlerFunc(s.handleModuleFeed)))
 	key = "GET " + auditItemRoute
@@ -303,6 +315,34 @@ func (s *Server) handleAttention(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, counts)
+}
+
+// handleRunResult takes how a run about an item ended, from t10-automations'
+// service token only. A result for another module's record, or one already
+// taken, is accepted and changes nothing.
+func (s *Server) handleRunResult(w http.ResponseWriter, r *http.Request) {
+	service, ok := s.service(w, r)
+	if !ok {
+		return
+	}
+	if service != automationsService {
+		writeError(w, http.StatusForbidden, "forbidden", "this token can't use this route")
+		return
+	}
+	var result stalls.Result
+	if !decodeJSON(w, r, &result) {
+		return
+	}
+	r = r.WithContext(telemetry.WithTenant(r.Context(), result.Tenant))
+	if _, err := s.Stalls.Take(r.Context(), result); err != nil {
+		if errors.Is(err, stalls.ErrInvalid) {
+			writeError(w, http.StatusBadRequest, "invalid_request", "a run result needs its firing, ref, principal, tenant, a known state and its times")
+			return
+		}
+		failure(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // handlePutType takes an item type's default, or one tenant's version of it,
@@ -661,6 +701,12 @@ func (s *Server) handleGetItem(w http.ResponseWriter, r *http.Request, c policy.
 		failure(w, r, err)
 		return
 	}
+	// The agents whose run ended without acting on it.
+	stalled, err := stalls.Of(r.Context(), s.Pool, c.TenantID, item.ID)
+	if err != nil {
+		failure(w, r, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, struct {
 		workitems.Item
 		Can           policy.Can           `json:"can"`
@@ -670,7 +716,8 @@ func (s *Server) handleGetItem(w http.ResponseWriter, r *http.Request, c policy.
 		Mention       *workitems.Mention   `json:"mention,omitempty"`
 		Workflow      *offers.Place        `json:"workflow,omitempty"`
 		Questions     []questions.Question `json:"questions"`
-	}{item, relation.Can(item.Closed()), moves, pending, working, mention, place, asked})
+		Stalled       []stalls.Stall       `json:"stalled"`
+	}{item, relation.Can(item.Closed()), moves, pending, working, mention, place, asked, stalled})
 }
 
 func (s *Server) handleAdvance(w http.ResponseWriter, r *http.Request, c policy.Caller) {
@@ -920,11 +967,12 @@ func (s *Server) handleCreateWorkGroup(w http.ResponseWriter, r *http.Request, c
 	var req struct {
 		Name      string `json:"name"`
 		ClientRef string `json:"client_ref"`
+		Template  string `json:"template"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	list, err := s.WorkGroups.Create(r.Context(), c, req.Name, req.ClientRef)
+	list, err := s.WorkGroups.Create(r.Context(), c, req.Name, req.ClientRef, req.Template)
 	if err != nil {
 		failure(w, r, err)
 		return
@@ -1014,12 +1062,13 @@ func (s *Server) handleUpdateWorkGroup(w http.ResponseWriter, r *http.Request, c
 
 func (s *Server) handlePutWorkGroupMember(w http.ResponseWriter, r *http.Request, c policy.Caller) {
 	var req struct {
-		Role string `json:"role"`
+		Role     string  `json:"role"`
+		TeamRole *string `json:"team_role"`
 	}
 	if r.ContentLength != 0 && !decodeJSON(w, r, &req) {
 		return
 	}
-	if err := s.WorkGroups.PutMember(r.Context(), c, r.PathValue("id"), r.PathValue("user"), req.Role); err != nil {
+	if err := s.WorkGroups.PutMember(r.Context(), c, r.PathValue("id"), r.PathValue("user"), req.Role, req.TeamRole); err != nil {
 		failure(w, r, err)
 		return
 	}

@@ -40,7 +40,7 @@ func (tokens) Verify(_ context.Context, raw string) (*verifier.Identity, error) 
 		return &verifier.Identity{ServiceID: "svc_other"}, nil
 	case "notify":
 		return &verifier.Identity{ServiceID: "svc_" + notifyService}, nil
-	case "t10-sales", "t10-property":
+	case "t10-sales", "t10-property", automationsService:
 		return &verifier.Identity{ServiceID: "svc_" + raw}, nil
 	case "platform-admin":
 		return &verifier.Identity{UserID: "usr_root"}, nil

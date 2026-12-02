@@ -33,7 +33,12 @@ type Change struct {
 	Notify []string
 }
 
-// Record writes the event and one notification per person to tell.
+// AgentStalled is the event that marks an agent teammate stalled on an item
+// (package stalls). Every other event on the item clears its marks.
+const AgentStalled = "work.agent_stalled"
+
+// Record writes the event and one notification per person to tell. Any event
+// on an item but AgentStalled clears the item's stall marks.
 func Record(ctx context.Context, tx pgx.Tx, c policy.Caller, ch Change) error {
 	d := withDefault(ch.Detail)
 	if c.AutoApply {
@@ -56,6 +61,11 @@ func Record(ctx context.Context, tx pgx.Tx, c policy.Caller, ch Change) error {
 	}
 	if err := logClosedQuestions(ctx, tx, c.TenantID, ch.ItemID); err != nil {
 		return err
+	}
+	if ch.ItemID != "" && ch.Kind != AgentStalled {
+		if err := clearStalls(ctx, tx, c.TenantID, ch.ItemID, ch.Kind); err != nil {
+			return err
+		}
 	}
 	notify := slices.Clone(ch.Notify)
 	slices.Sort(notify)
@@ -457,6 +467,9 @@ type Attention struct {
 	Overdue        int `json:"overdue"`
 	Declined       int `json:"declined"`
 	WaitingOffers  int `json:"waiting_offers"`
+	// AgentsStalled is the items with an agent stalled on them whose notice
+	// went to this person.
+	AgentsStalled int `json:"agents_stalled"`
 }
 
 // Attention counts what needs a person. New assignments, including an admin's
@@ -480,8 +493,10 @@ func (s *Service) Attention(ctx context.Context, c policy.Caller, since time.Tim
 			(SELECT count(*) FROM items i JOIN collab.work_item_owners o ON o.tenant_id = i.tenant_id AND o.item_id = i.id
 			 WHERE o.user_id = $2 AND i.status IN ('todo', 'doing') AND i.due_at < now()),
 			(SELECT count(*) FROM offers WHERE from_user_id = $2 AND state = 'declined' AND responded_at >= $3),
-			(SELECT count(*) FROM offers WHERE from_user_id = $2 AND state = 'pending' AND created_at < now() - interval '2 days')`, visible),
-		c.TenantID, c.UserID, since).Scan(&a.OffersToAnswer, &a.NewAssignments, &a.DueSoon, &a.Overdue, &a.Declined, &a.WaitingOffers)
+			(SELECT count(*) FROM offers WHERE from_user_id = $2 AND state = 'pending' AND created_at < now() - interval '2 days'),
+			(SELECT count(DISTINCT s.item_id) FROM collab.stalls s JOIN items i ON i.tenant_id = s.tenant_id AND i.id = s.item_id
+			 WHERE s.tenant_id = $1 AND s.notified_user_id = $2)`, visible),
+		c.TenantID, c.UserID, since).Scan(&a.OffersToAnswer, &a.NewAssignments, &a.DueSoon, &a.Overdue, &a.Declined, &a.WaitingOffers, &a.AgentsStalled)
 	if err != nil {
 		return Attention{}, fmt.Errorf("count attention: %w", err)
 	}
@@ -546,6 +561,27 @@ func logClosedQuestions(ctx context.Context, tx pgx.Tx, tenantID, itemID string)
 		`SELECT set_config('collab.closed_logged', concat_ws(',', NULLIF(current_setting('collab.closed_logged', true), ''), $1::text), true)`,
 		strings.Join(logged, ",")); err != nil {
 		return fmt.Errorf("note closed questions: %w", err)
+	}
+	return nil
+}
+
+// clearStalls drops an item's stall marks, logging each by its IDs: someone
+// acted on the item, so nobody is left waiting on a stopped agent.
+func clearStalls(ctx context.Context, tx pgx.Tx, tenantID, itemID, kind string) error {
+	rows, err := tx.Query(ctx, "DELETE FROM collab.stalls WHERE tenant_id = $1 AND item_id = $2 RETURNING user_id, firing_id", tenantID, itemID)
+	if err != nil {
+		return fmt.Errorf("clear stalls: %w", err)
+	}
+	type cleared struct{ user, firing string }
+	gone, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (cleared, error) {
+		var c cleared
+		return c, row.Scan(&c.user, &c.firing)
+	})
+	if err != nil {
+		return fmt.Errorf("clear stalls: %w", err)
+	}
+	for _, c := range gone {
+		slog.InfoContext(ctx, "agent stall cleared", "item", itemID, "account", c.user, "firing", c.firing, "by_event", kind)
 	}
 	return nil
 }

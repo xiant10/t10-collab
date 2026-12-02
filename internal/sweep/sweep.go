@@ -16,6 +16,7 @@ import (
 
 	"t10-collab/internal/activity"
 	"t10-collab/internal/policy"
+	"t10-collab/internal/stalls"
 	"t10-collab/internal/workgroups"
 )
 
@@ -76,7 +77,16 @@ func (s *Sweeper) Once(ctx context.Context) error {
 		// call even when ctx has already been cancelled.
 		_, _ = conn.Exec(context.WithoutCancel(ctx), "SELECT pg_advisory_unlock($1)", lock)
 	}()
-	return errors.Join(s.linkedLists(ctx), s.departures(ctx))
+	return errors.Join(s.linkedLists(ctx), s.departures(ctx), s.forgetRunResults(ctx))
+}
+
+// runResultsKept is how long a run result's firing ID is kept to turn away a
+// repeated delivery. t10-automations stops retrying after a day.
+const runResultsKept = 30 * 24 * time.Hour
+
+func (s *Sweeper) forgetRunResults(ctx context.Context) error {
+	_, err := stalls.Forget(ctx, s.pool, runResultsKept)
+	return err
 }
 
 type linked struct{ tenantID, id, unitID string }

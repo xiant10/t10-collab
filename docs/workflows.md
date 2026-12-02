@@ -111,6 +111,16 @@ Workflow moves are the route a person set, so they don't count as agent hops: a 
 
 `work_brief` and `work_workflow`, an agent teammate's tools, show an item's workflow: its stage, the stage's guide and outputs, where `pass` and `changes` go, and its rounds. The runner and Workbench's intake instruction tell an agent to start from `work_brief` and finish a stage with `work_advance`, giving the outputs the brief names, so a teammate's instructions say only how to do its role, not where to send the item or what to hand on.
 
+## Stalled agents
+
+An agent teammate's run can end without passing, sending back, asking or sending: t10-automations counts it done, so it tells nobody. When it does, collab marks the item **stalled** for that agent, so a person can nudge it or step in.
+
+- t10-automations posts each run's result about a collab item to `POST /v1/runs`, with its service token, at least once: `{firing, ref, principal, tenant, state, started_at, finished_at}`. Collab keeps each firing's ID for 30 days, so a repeated delivery changes nothing.
+- A `done` result marks the agent stalled when it still owns the item, or has an offer pending on it, and recorded no event on the item since `started_at`. `failed`, `skipped` and `stopped` mark nothing: t10-automations tells someone about those.
+- A new mark tells one person, with the event `work.agent_stalled`: the workflow's lead when the item is at a stage, else whoever last offered or assigned the item to the agent, if that was a person. An agent already marked on the item keeps its mark and tells nobody again until someone acts.
+- The item read carries `stalled`, the list takes `view=stalled` (the items whose notice went to the caller), and attention counts `agents_stalled`. `/audit/work-items/{id}` shows the marks.
+- Any later event on the item, by anyone, clears its marks, as does closing it.
+
 ## API
 
 | Route | Who | What |
@@ -130,7 +140,7 @@ Workflow moves are the route a person set, so they don't count as agent hops: a 
 
 ## Data
 
-`collab.work_group_workflows` holds a work group's workflow as one JSON document with a version, and `auto_start`; a stage's `outputs` are part of it. `collab.work_items` gains `stage` and `rounds`. A move is recorded as an `assigned` offer, as a send is, a row in `collab.handoffs`, append-only, and the event `workflow.moved` with the stages, the result, the round, the note and the hand-off's ID. `collab.work_groups` holds the charter with `charter_by` and `charter_at`.
+`collab.work_group_workflows` holds a work group's workflow as one JSON document with a version, and `auto_start`; a stage's `outputs` are part of it. `collab.work_items` gains `stage` and `rounds`. A move is recorded as an `assigned` offer, as a send is, a row in `collab.handoffs`, append-only, and the event `workflow.moved` with the stages, the result, the round, the note and the hand-off's ID. `collab.work_groups` holds the charter with `charter_by` and `charter_at`, and the `template` a client made it from; `collab.work_group_members` holds each member's `team_role`. `collab.stalls` holds the stall marks and `collab.run_results` the firings taken.
 
 ## Not now
 
