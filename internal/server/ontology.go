@@ -44,6 +44,7 @@ func (s *Server) ontologyCaller(r *http.Request) (policy.Caller, onto.Token, err
 	if who.UserID == "" || who.TenantID == "" {
 		return policy.Caller{}, 0, onto.Fail(http.StatusForbidden, "forbidden", "this token can't use this route")
 	}
+	telemetry.NoteTenant(r.Context(), who.TenantID)
 	c := policy.Caller{TenantID: who.TenantID, UserID: who.UserID}
 	if who.Agent != nil {
 		c.GrantID, c.GrantChain = who.Agent.GrantID, grantIDs(who.Agent.Chain)

@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 	"strconv"
@@ -52,6 +53,9 @@ func Record(ctx context.Context, tx pgx.Tx, c policy.Caller, ch Change) error {
 		c.TenantID, eventID, ch.ItemID, c.UserID, c.GrantID, ch.Kind, detail)
 	if err != nil {
 		return fmt.Errorf("write event: %w", err)
+	}
+	if err := logClosedQuestions(ctx, tx, c.TenantID, ch.ItemID); err != nil {
+		return err
 	}
 	notify := slices.Clone(ch.Notify)
 	slices.Sort(notify)
@@ -503,4 +507,45 @@ func causeChain(c policy.Caller) []string {
 		return []string{}
 	}
 	return c.GrantChain
+}
+
+// logClosedQuestions logs the item's questions this transaction closed. A
+// question closes in a trigger, with its asker's hold, so the change that
+// records an event is where it shows; ended_at = now() is this transaction's
+// time. A transaction-local setting keeps a second event from logging them
+// again. The line holds IDs, never the question's words.
+func logClosedQuestions(ctx context.Context, tx pgx.Tx, tenantID, itemID string) error {
+	if itemID == "" {
+		return nil
+	}
+	rows, err := tx.Query(ctx,
+		`SELECT q.id, q.asker_user_id, q.to_user_id, COALESCE(q.stage, '') FROM collab.questions q
+		 WHERE q.tenant_id = $1 AND q.item_id = $2 AND q.state = 'closed' AND q.ended_at = now()
+		   AND NOT q.id = ANY(string_to_array(COALESCE(current_setting('collab.closed_logged', true), ''), ','))`, tenantID, itemID)
+	if err != nil {
+		return fmt.Errorf("read closed questions: %w", err)
+	}
+	type closed struct{ id, asker, to, stage string }
+	found, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (closed, error) {
+		var q closed
+		err := row.Scan(&q.id, &q.asker, &q.to, &q.stage)
+		return q, err
+	})
+	if err != nil {
+		return fmt.Errorf("read closed questions: %w", err)
+	}
+	if len(found) == 0 {
+		return nil
+	}
+	logged := make([]string, len(found))
+	for i, q := range found {
+		logged[i] = q.id
+		slog.InfoContext(ctx, "question", "question", q.id, "item", itemID, "state", "closed", "asker", q.asker, "to", q.to, "stage", q.stage)
+	}
+	if _, err := tx.Exec(ctx,
+		`SELECT set_config('collab.closed_logged', concat_ws(',', NULLIF(current_setting('collab.closed_logged', true), ''), $1::text), true)`,
+		strings.Join(logged, ",")); err != nil {
+		return fmt.Errorf("note closed questions: %w", err)
+	}
+	return nil
 }

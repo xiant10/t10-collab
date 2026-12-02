@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 	"strings"
@@ -334,6 +335,7 @@ func (s *Service) moveItem(ctx context.Context, c policy.Caller, item workitems.
 		m.rounds = 0
 	}
 	var out workitems.Item
+	var handoff string
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		locked, err := workitems.LockRow(ctx, tx, c.TenantID, item.ID)
 		if err != nil {
@@ -372,7 +374,7 @@ func (s *Service) moveItem(ctx context.Context, c policy.Caller, item workitems.
 		if err := linkOutputs(ctx, tx, c, item.ID, m.outputs, m.output); err != nil {
 			return err
 		}
-		handoff, err := recordHandoff(ctx, tx, c, item, wf, m)
+		handoff, err = recordHandoff(ctx, tx, c, item, wf, m)
 		if err != nil {
 			return err
 		}
@@ -413,7 +415,25 @@ func (s *Service) moveItem(ctx context.Context, c policy.Caller, item workitems.
 	if err != nil {
 		return workitems.Item{}, err
 	}
+	logHandoff(ctx, c, item, handoff, m)
 	return out, nil
+}
+
+// logHandoff logs a move for operators: IDs, stages, the result and the names
+// of the outputs given, never the note or an output's value.
+func logHandoff(ctx context.Context, c policy.Caller, item workitems.Item, handoff string, m move) {
+	outputs := make([]string, 0, len(m.output))
+	for key := range m.output {
+		outputs = append(outputs, key)
+	}
+	slices.Sort(outputs)
+	reason := m.reason
+	if m.step.Reason != "" {
+		reason = m.step.Reason
+	}
+	slog.InfoContext(ctx, "handoff", "item", item.ID, "work_group", item.WorkGroupID, "handoff", handoff,
+		"from", m.from, "to", m.step.Stage, "result", m.handoffResult(), "round", m.rounds,
+		"by", c.UserID, "grant", c.GrantID, "for", m.step.To, "done", m.step.Done, "reason", reason, "outputs", strings.Join(outputs, ","))
 }
 
 // pickHolder picks who of a stage's holders gets the item. It must still be on

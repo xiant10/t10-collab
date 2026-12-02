@@ -17,9 +17,10 @@ The reference for calling `t10-collab`: people's routes, admin routes, the agent
 | A browser, through workbench | `/api/modules/collab`, such as `/api/modules/collab/v1/work-items` | Workbench adds the signed-in person's token |
 | Another service, or a test | `http://t10-collab:18040` on the cluster, `:8082` in its own Compose stack | A person's own access token from `auth-server` |
 | An agent | `POST /mcp` | A delegated token whose grant lists `t10-collab` as an audience |
+| The t10-ops add-on | `GET /audit/work-items/{id}` | The deployment's `AUDIT_OPS_KEY` |
 | A coding agent reading these docs | `POST /docs/mcp` | None. It serves the docs for people building on t10, as the workspace's [docs contract](../../contracts/docs/README.md) describes |
 
-Every route except `/mcp`, `/internal/v1/attention` and the health checks takes a **person's own token**. `GET /healthz` answers `200` while the process runs, and `GET /readyz` `200` while Postgres answers, else `503`. The tenant and the person come from the token, never from the request. A delegated token (one an agent holds) is refused on every route with `403`, because agents reach collab only through `/mcp`.
+Every route except `/mcp`, `/internal/v1/attention`, `/audit/work-items/{id}` and the health checks takes a **person's own token**. `GET /healthz` answers `200` while the process runs, and `GET /readyz` `200` while Postgres answers, else `503`. The tenant and the person come from the token, never from the request. A delegated token (one an agent holds) is refused on every route with `403`, because agents reach collab only through `/mcp`.
 
 ## Conventions
 
@@ -250,6 +251,14 @@ A work group was called a list until `rename-list-to-work-group`. For one releas
 - `list.item_added` is sent beside `work_group.item_added`, so an intake automation that names the old kind keeps firing. Workbench swaps it for the new one when it brings a teammate up to date.
 
 Each request that used an old name is logged as `deprecated_name`, with the names, the path and the client's User-Agent. Once a release passes with none, `remove-list-aliases` removes them.
+
+## Operators' audit
+
+`GET /audit/work-items/{id}` answers one item's facts to the t10-ops add-on, so an operator can tell why a task an agent holds didn't move without reading collab's database. It takes only the bearer `AUDIT_OPS_KEY` and answers `404` to anything else, to an unknown item, and to every request while the setting is empty.
+
+The answer holds IDs, stages, states and times: the item's tenant, type, status, version, owners, work group, stage and its name, round and the workflow's lead; its hand-offs (stages, result, round, by, for, time and the names of the outputs given); its questions (asker, the one asked, state and times); its offers (from, to, mode, state and times); and its latest 50 events (kind, actor, grant and time). It never answers a title, description, comment, note, output value, question or answer text, or charter.
+
+collab's log lines carry the request's `trace_id` and its `tenant_id`, and an agent's tool call that carried its turn's traceparent logs under the turn's ID. Moves log `handoff`, questions `question` with their state, agent tool calls `tool call` with a `code` and the scope `needs` when refused, and events for agent accounts `event posted` or `event retry`. None holds what people or agents wrote.
 
 ## Error codes
 

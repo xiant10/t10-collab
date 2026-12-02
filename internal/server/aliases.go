@@ -16,6 +16,8 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+
+	"t10-collab/internal/telemetry"
 )
 
 // oldPaths maps an old route's path to its new one, longest first.
@@ -104,11 +106,12 @@ func aliases(next http.Handler) http.Handler {
 				r.ContentLength = int64(len(body))
 			}
 		}
-		if len(used) > 0 {
-			slog.Warn("deprecated_name", "names", used, "method", r.Method, "path", r.URL.Path, "client", r.UserAgent())
-		}
 		rec := &bufferedAnswer{header: http.Header{}, status: http.StatusOK}
 		next.ServeHTTP(rec, r)
+		if len(used) > 0 {
+			// After the handler, so the line carries the route's trace and tenant.
+			slog.WarnContext(telemetry.LineContext(r.Context()), "deprecated_name", "names", used, "method", r.Method, "path", r.URL.Path, "client", r.UserAgent())
+		}
 		body := rec.body.Bytes()
 		if bytes.Contains(body, []byte(`work_group_id"`)) || bytes.Contains(body, []byte(`"work_groups"`)) {
 			var doc any

@@ -47,6 +47,7 @@ func TestOpenAPIMatchesTheRoutes(t *testing.T) {
 	routes["PUT "+tenantTypeRoute] = true
 	routes["DELETE "+tenantTypeRoute] = true
 	routes["POST "+mcpRoute] = true
+	routes["GET "+auditItemRoute] = true
 	routes["POST /docs/mcp"] = true
 	for _, rt := range New(Deps{}).ontology.Registry().Routes() {
 		routes[rt.Pattern] = true

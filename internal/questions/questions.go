@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -193,6 +194,7 @@ func (s *Service) Ask(ctx context.Context, c policy.Caller, itemID, to, question
 	if err != nil {
 		return Question{}, err
 	}
+	logQuestion(ctx, c, q)
 	return q, nil
 }
 
@@ -277,6 +279,7 @@ func (s *Service) Answer(ctx context.Context, c policy.Caller, id, answer string
 	if err != nil {
 		return Question{}, err
 	}
+	logQuestion(ctx, c, q)
 	return q, nil
 }
 
@@ -306,6 +309,7 @@ func (s *Service) Withdraw(ctx context.Context, c policy.Caller, id string) (Que
 	if err != nil {
 		return Question{}, err
 	}
+	logQuestion(ctx, c, q)
 	return q, nil
 }
 
@@ -343,4 +347,11 @@ func (s *Service) Mine(ctx context.Context, c policy.Caller, itemID string) ([]Q
 		           WHERE e.tenant_id = $1 AND e.item_id = $2 AND e.actor_user_id = $3), '-infinity')))
 		 ORDER BY q.asked_at, q.id`,
 		c.TenantID, itemID, c.UserID))
+}
+
+// logQuestion logs a question's new state for operators: IDs and the state,
+// never the question's or the answer's words.
+func logQuestion(ctx context.Context, c policy.Caller, q Question) {
+	slog.InfoContext(ctx, "question", "question", q.ID, "item", q.ItemID, "state", q.State,
+		"asker", q.Asker, "to", q.To, "stage", q.Stage, "by", c.UserID)
 }

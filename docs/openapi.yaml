@@ -92,6 +92,25 @@ paths:
           description: The body isn't a JSON-RPC message
         "403":
           description: A browser's request
+  /audit/work-items/{id}:
+    get:
+      summary: One item's facts, for the t10-ops add-on
+      description: >
+        Only the bearer AUDIT_OPS_KEY. The item's stage, holders, hand-offs,
+        questions, offers and latest 50 events as IDs, stages, states and times,
+        never what people or agents wrote. Anything else, an unknown item, and
+        every request while AUDIT_OPS_KEY is empty answer 404.
+      operationId: getAuditWorkItem
+      parameters:
+        - $ref: '#/components/parameters/id'
+      responses:
+        "200":
+          description: The item's facts
+          content:
+            application/json:
+              schema: {type: object}
+        "404":
+          description: No ops key, a wrong one, or an unknown item
   /internal/v1/attention:
     get:
       summary: What needs one person, as counts

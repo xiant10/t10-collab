@@ -2,11 +2,14 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
 	"testing"
+
+	"t10-collab/internal/telemetry"
 )
 
 // logs captures what collab logs while a test runs.
@@ -33,6 +36,11 @@ func captureLogs(t *testing.T) *logs {
 	before := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(l, nil)))
 	t.Cleanup(func() { slog.SetDefault(before) })
+	// As main does: the log handler that adds trace and tenant IDs, and a tracer
+	// provider that exports nothing.
+	if _, err := telemetry.Setup(context.Background(), ""); err != nil {
+		t.Fatal(err)
+	}
 	return l
 }
 

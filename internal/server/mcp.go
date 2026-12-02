@@ -562,42 +562,87 @@ func (s *Server) mcpCall(w http.ResponseWriter, r *http.Request, message rpcMess
 		return
 	}
 	t := tools[i]
+	// Under the turn's trace, when the call carries it, so every line here
+	// joins the harness's for that turn.
+	ctx, end := telemetry.Continue(telemetry.WithTenant(r.Context(), who.TenantID), params.Meta.Traceparent, "tool "+t.name)
+	defer end()
+	call := toolCall{tool: t.name, account: who.UserID, grant: who.Agent.GrantID}
 	switch {
 	case !unconstrained(who):
+		call.refuse(ctx, "forbidden", "")
 		rpcResult(w, message.ID, toolFailure("forbidden", "this agent's grant has limits this service can't apply"))
 		return
 	case t.agentOnly && !people.IsAgentID(who.UserID):
+		call.refuse(ctx, "forbidden", "agent_account")
 		rpcResult(w, message.ID, toolFailure("forbidden", "an assistant drafts and the person confirms: draft this with work_propose, and tell them it's waiting for them to confirm"))
 		return
 	case !who.Allows(t.action):
+		call.refuse(ctx, "forbidden", t.action)
 		rpcResult(w, message.ID, toolFailure("forbidden", "this agent isn't allowed to do this: it needs "+t.action))
 		return
 	}
-	ctx, end := telemetry.Continue(r.Context(), params.Meta.Traceparent, "tool "+t.name)
-	defer end()
 	caller := policy.Caller{TenantID: who.TenantID, UserID: who.UserID, GrantID: who.Agent.GrantID, GrantChain: grantIDs(who.Agent.Chain)}
 	if t.generated != nil {
 		result := t.generated(onto.WithAgentGrant(ctx, who.Allows), caller, who.Agent.Runtime, params.Arguments)
-		slog.Info("tool call", "tool", t.name, "grant", who.Agent.GrantID, "ok", result["isError"] != true)
+		call.done(ctx, failureCode(result))
 		rpcResult(w, message.ID, result)
 		return
 	}
 	out, err := t.run(ctx, caller, plainIDs(params.Arguments))
-	slog.Info("tool call", "tool", t.name, "grant", who.Agent.GrantID, "ok", err == nil)
 	if err != nil {
 		status, code, reason := classify(err)
+		call.done(ctx, code)
 		if status == http.StatusInternalServerError {
-			slog.Error("tool failed", "tool", t.name, "error", err)
+			slog.ErrorContext(ctx, "tool failed", "tool", t.name, "error", err)
 		}
 		rpcResult(w, message.ID, toolFailure(code, reason))
 		return
 	}
+	call.done(ctx, "")
 	result, err := toolContent(out)
 	if err != nil {
-		slog.Error("encode tool result", "tool", t.name, "error", err)
+		slog.ErrorContext(ctx, "encode tool result", "tool", t.name, "error", err)
 		result = toolFailure("internal_error", "something went wrong")
 	}
 	rpcResult(w, message.ID, result)
+}
+
+// toolCall is one agent tool call's line: the tool, the account and the grant,
+// and when it didn't go through, its code and the scope it lacked. Never its
+// arguments.
+type toolCall struct{ tool, account, grant string }
+
+// refuse logs a call refused before it ran, with the scope it needs, or
+// agent_account for a tool only an agent account may use.
+func (c toolCall) refuse(ctx context.Context, code, needs string) {
+	slog.InfoContext(ctx, "tool call", "tool", c.tool, "account", c.account, "grant", c.grant, "ok", false, "code", code, "needs", needs)
+}
+
+// done logs a call that ran, with the code it failed with, if any.
+func (c toolCall) done(ctx context.Context, code string) {
+	if code == "" {
+		slog.InfoContext(ctx, "tool call", "tool", c.tool, "account", c.account, "grant", c.grant, "ok", true)
+		return
+	}
+	slog.InfoContext(ctx, "tool call", "tool", c.tool, "account", c.account, "grant", c.grant, "ok", false, "code", code)
+}
+
+// failureCode is the code of a failed tool result, written as "code: text" by
+// toolFailure and the generated tools alike, or "" for a result that worked.
+func failureCode(result map[string]any) string {
+	if result["isError"] != true {
+		return ""
+	}
+	content, _ := result["content"].([]map[string]any)
+	if len(content) == 0 {
+		return "error"
+	}
+	text, _ := content[0]["text"].(string)
+	code, _, ok := strings.Cut(text, ":")
+	if !ok || !telemetry.SpanValue(code) {
+		return "error"
+	}
+	return code
 }
 
 // plainIDs takes a reference where a teammate's tool takes an ID, since the

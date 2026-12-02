@@ -125,3 +125,10 @@ make test-db   # every test against it, one package at a time
 - An item's history: `GET /v1/work-items/{id}/events`, or `collab.events` by `item_id` ordered by `at`. `actor_grant_id` names the agent run that made a change.
 - What reached `t10-automations`: `collab.outbox`, where `sent_at` is null for rows still waiting, and `attempts` with `next_at` show retries.
 - A teammate that wasn't woken: check that the kind is in `AgentEvents`, that it wasn't filtered as handed on, and on the automations side that its intake automation lists the kind.
+- Log lines carry `trace_id` and `tenant_id` (`t10-modkit`'s telemetry log handler), so log with the `…Context` calls. A tool call with a traceparent logs under the turn's ID. Lines for agent work, each with IDs and never words:
+  - `handoff`: a move or pass, with `item`, `work_group`, `from`, `to`, `result`, `round`, `by`, `for`, `reason` and the names of the `outputs` given.
+  - `question`: asked (`state=open`), answered, withdrawn, re-addressed, or closed when its asker stops holding the item (logged where the change records its event, since a trigger closes it).
+  - `tool call`: `tool`, `account`, `grant` and `ok`; refused or failed, `code` and, for a missing scope, `needs`.
+  - `event posted` and `event retry`: each event for an agent account, with `kind`, `ref`, `for` and its `attempt`.
+  - `deprecated_name`: a request that used an old name.
+- One item's facts for an operator: `GET /audit/work-items/{id}` with the bearer `AUDIT_OPS_KEY`, which the t10-ops add-on reads as the audit kind `work_items`. A test feeds in a title, note, output value, question and comment and checks neither the lines nor the route answers them.
