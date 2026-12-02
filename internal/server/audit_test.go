@@ -88,7 +88,7 @@ func TestAStalledItemsFacts(t *testing.T) {
 			ID, Asker, To, State string
 			AskedAt              string `json:"asked_at"`
 		} `json:"questions"`
-		Offers []map[string]any `json:"offers"`
+		Offers []map[string]any               `json:"offers"`
 		Events []struct{ Kind, Actor string } `json:"events"`
 	}
 	if err := json.Unmarshal(body, &facts); err != nil {
