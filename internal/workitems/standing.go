@@ -111,7 +111,7 @@ func (s *Service) Count(ctx context.Context, c policy.Caller, q Query, limit int
 func (s *Service) Reports(ctx context.Context, c policy.Caller) []string {
 	reports, err := s.managed(ctx, c)
 	if err != nil {
-		slog.Warn("manager view unavailable", "error", err)
+		slog.WarnContext(ctx, "manager view unavailable", "error", err)
 		return []string{}
 	}
 	if reports == nil {

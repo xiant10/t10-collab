@@ -51,7 +51,7 @@ func (s *Sweeper) Run(ctx context.Context) {
 			return
 		case <-ticker.C:
 			if err := s.Once(ctx); err != nil {
-				slog.Error("sweep failed", "error", err)
+				slog.ErrorContext(ctx, "sweep failed", "error", err)
 			}
 		}
 	}
@@ -96,7 +96,7 @@ func (s *Sweeper) linkedLists(ctx context.Context) error {
 	for _, l := range found {
 		// One work group's failure mustn't stop the rest, and it retries next pass.
 		if err := s.syncList(ctx, l); err != nil {
-			slog.Warn("sweep skipped a list", "list", l.id, "error", err)
+			slog.WarnContext(ctx, "sweep skipped a list", "list", l.id, "error", err)
 		}
 	}
 	return ctx.Err()

@@ -22,6 +22,9 @@ type Config struct {
 	// AutomationsURL is t10-automations, which events about agent accounts go
 	// to. Empty means none runs, and the outbox is dropped as it's written.
 	AutomationsURL string
+	// AuditOpsKey is the t10-ops add-on's key for /audit/work-items/{id}.
+	// Empty, the route answers 404.
+	AuditOpsKey string
 }
 
 // Load reads and validates the configuration through getenv.
@@ -35,6 +38,7 @@ func Load(getenv func(string) string) (Config, error) {
 		ClientSecret:   getenv("AUTH_CLIENT_SECRET"),
 		OTLPEndpoint:   getenv("OTEL_EXPORTER_OTLP_ENDPOINT"),
 		AutomationsURL: strings.TrimRight(getenv("AUTOMATIONS_URL"), "/"),
+		AuditOpsKey:    getenv("AUDIT_OPS_KEY"),
 	}
 	if cfg.ListenAddr == "" {
 		cfg.ListenAddr = ":8082"

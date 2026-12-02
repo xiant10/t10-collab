@@ -15,6 +15,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"t10-collab/internal/telemetry"
 )
 
 const (
@@ -47,6 +49,8 @@ type Event struct {
 	// person last acted on it.
 	Hops int       `json:"hops"`
 	At   time.Time `json:"at"`
+	// attempts is how many posts of it failed before, for the log.
+	attempts int
 }
 
 // Poster sends due rows.
@@ -69,7 +73,7 @@ func (p *Poster) Run(ctx context.Context) {
 	defer ticker.Stop()
 	for {
 		if err := p.Once(ctx); err != nil && ctx.Err() == nil {
-			slog.Warn("post events", "error", err)
+			slog.WarnContext(ctx, "post events", "error", err)
 		}
 		select {
 		case <-ctx.Done():
@@ -90,7 +94,7 @@ func (p *Poster) Once(ctx context.Context) error {
 	}
 	return pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx,
-			`SELECT tenant_id, id, kind, COALESCE(item_id, ''), for_user_id, actor_user_id, COALESCE(cause_grant_id, ''), cause_chain, hops, created_at
+			`SELECT tenant_id, id, kind, COALESCE(item_id, ''), for_user_id, actor_user_id, COALESCE(cause_grant_id, ''), cause_chain, hops, created_at, attempts
 			 FROM collab.outbox WHERE sent_at IS NULL AND next_at <= now()
 			 ORDER BY seq LIMIT $1 FOR UPDATE SKIP LOCKED`, batch)
 		if err != nil {
@@ -99,7 +103,7 @@ func (p *Poster) Once(ctx context.Context) error {
 		due, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Event, error) {
 			var e Event
 			var item string
-			err := row.Scan(&e.Tenant, &e.ID, &e.Kind, &item, &e.For, &e.Actor, &e.CauseGrant, &e.CauseChain, &e.Hops, &e.At)
+			err := row.Scan(&e.Tenant, &e.ID, &e.Kind, &item, &e.For, &e.Actor, &e.CauseGrant, &e.CauseChain, &e.Hops, &e.At, &e.attempts)
 			e.Source = "t10-collab"
 			if item != "" {
 				e.Ref = "collab:work_item:" + item
@@ -121,12 +125,29 @@ func (p *Poster) Once(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			slog.Warn("t10-automations didn't take events; retrying", "count", len(due), "error", postErr)
+			slog.WarnContext(ctx, "t10-automations didn't take events; retrying", "count", len(due), "error", postErr)
+			logEvents(ctx, due, false)
 			return nil
 		}
-		_, err = tx.Exec(ctx, "UPDATE collab.outbox SET sent_at = now() WHERE tenant_id || '/' || id = ANY($1)", ids)
-		return err
+		if _, err = tx.Exec(ctx, "UPDATE collab.outbox SET sent_at = now() WHERE tenant_id || '/' || id = ANY($1)", ids); err != nil {
+			return err
+		}
+		logEvents(ctx, due, true)
+		return nil
 	})
+}
+
+// logEvents logs each event of a batch by its IDs and kind, so a search for
+// an item finds what woke its agent. An event holds only IDs.
+func logEvents(ctx context.Context, due []Event, posted bool) {
+	for _, e := range due {
+		ctx := telemetry.WithTenant(ctx, e.Tenant)
+		if posted {
+			slog.InfoContext(ctx, "event posted", "event", e.ID, "kind", e.Kind, "ref", e.Ref, "for", e.For, "actor", e.Actor, "attempt", e.attempts+1)
+		} else {
+			slog.WarnContext(ctx, "event retry", "event", e.ID, "kind", e.Kind, "ref", e.Ref, "for", e.For, "attempt", e.attempts+1)
+		}
+	}
 }
 
 func (p *Poster) post(ctx context.Context, due []Event) error {

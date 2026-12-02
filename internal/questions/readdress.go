@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -97,6 +98,8 @@ func Readdress(ctx context.Context, tx pgx.Tx, c policy.Caller, id, to, reason s
 	if err != nil {
 		return fmt.Errorf("re-address question: %w", err)
 	}
+	slog.InfoContext(ctx, "question", "question", id, "item", itemID, "state", StateOpen, "readdressed", true,
+		"asker", asker, "to", to, "from", first, "reason", reason)
 	return activity.Record(ctx, tx, c, activity.Change{
 		ItemID: itemID, Kind: "question.readdressed",
 		Detail: map[string]any{

@@ -1,12 +1,23 @@
 # Where to look when t10-collab misbehaves: read by the t10-ops add-on.
 workloads:
   - name: t10-collab
-    summary: The work module - tasks, lists, comments and offers - with its MCP tools for agents.
+    summary: The work module - tasks, work groups, comments, offers, workflow hand-offs and questions - with its MCP tools for agents.
     optional: true
     port: 18040
     listen: COLLAB_LISTEN_ADDR
     health: {live: /healthz, ready: /readyz}
-    logs: {format: text, ids: [request_id, trace_id, tenant_id]}
+    logs: {format: text, ids: [trace_id, tenant_id]}
+    audit:
+      - {kind: work_items, route: /audit/work-items, key: AUDIT_OPS_KEY}
     depends_on: [auth-server, postgres]
     profiles: [light, standard, full]
-    settings: [DATABASE_URL, AUTH_ISSUER, AUTH_URL, AUTH_CLIENT_SECRET, AUTOMATIONS_URL]
+    settings: [DATABASE_URL, AUTH_ISSUER, AUTH_URL, AUTH_CLIENT_SECRET, AUTOMATIONS_URL, AUDIT_OPS_KEY]
+    playbooks: [agent-work-stuck]
+    notes:
+      - "A tool call that carried its turn's traceparent logs under the turn's ID as trace_id, so a search for a turn_id finds collab's lines."
+      - "Each workflow move or pass logs handoff with item, work_group, from, to, result, round, by and for; never the note or an output's value."
+      - "Each question logs question with its state: open, answered, withdrawn or closed (when its asker stops holding the task)."
+      - "An agent tool call logs tool call with tool, account and grant; refused or failed, ok=false with code, and needs naming the scope it lacked."
+      - "Events for agent accounts log event posted, or event retry with its attempt while t10-automations doesn't take them."
+      - "deprecated_name marks a request that used an old name, such as list_id, with the client that sent it."
+      - "/audit/work-items/{id} answers one task's stage, holders, hand-offs, questions, offers and latest 50 events, without words; 404 without the key."

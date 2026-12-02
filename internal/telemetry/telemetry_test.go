@@ -36,13 +36,15 @@ func TestContinueJoinsTheTraceInAMessage(t *testing.T) {
 	}
 }
 
-func TestContinueWithoutATraceparentKeepsTheContext(t *testing.T) {
+// A bad traceparent joins nothing: the call gets a trace of its own, which
+// its log lines carry, since Setup always installs a tracer provider.
+func TestContinueWithoutATraceparentStartsItsOwnTrace(t *testing.T) {
 	if _, err := Setup(context.Background(), ""); err != nil {
 		t.Fatal(err)
 	}
 	ctx, end := Continue(context.Background(), "not a traceparent", "tool work_get")
 	defer end()
-	if trace.SpanContextFromContext(ctx).TraceID().IsValid() {
-		t.Error("a bad traceparent started a trace")
+	if sc := trace.SpanContextFromContext(ctx); !sc.TraceID().IsValid() || sc.IsRemote() {
+		t.Errorf("span context %v", sc)
 	}
 }

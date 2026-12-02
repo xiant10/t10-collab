@@ -57,7 +57,7 @@ func (s *Sweeper) departures(ctx context.Context) error {
 	for _, tenantID := range tenants {
 		// One tenant's failure mustn't stop the rest, and it retries next pass.
 		if err := s.tenant(ctx, tenantID); err != nil {
-			slog.Warn("sweep skipped a tenant", "tenant", tenantID, "error", err)
+			slog.WarnContext(ctx, "sweep skipped a tenant", "tenant", tenantID, "error", err)
 		}
 	}
 	return ctx.Err()
@@ -99,7 +99,7 @@ func (s *Sweeper) tenant(ctx context.Context, tenantID string) error {
 		err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error { return settle(ctx, tx, c, r, id) })
 		if err != nil {
 			// One item's failure mustn't stop the rest either.
-			slog.Warn("sweep skipped an item", "item", id, "error", err)
+			slog.WarnContext(ctx, "sweep skipped an item", "item", id, "error", err)
 		}
 	}
 	return errors.Join(s.settleLists(ctx, c, gone, away), s.settleQuestions(ctx, c, r))
@@ -139,7 +139,7 @@ func (s *Sweeper) settleQuestions(ctx context.Context, c policy.Caller, r roster
 			return questions.Readdress(ctx, tx, c, st.ID, to, reason)
 		})
 		if err != nil {
-			slog.Warn("sweep skipped a question", "question", st.ID, "error", err)
+			slog.WarnContext(ctx, "sweep skipped a question", "question", st.ID, "error", err)
 		}
 	}
 	return nil
@@ -277,7 +277,7 @@ func (s *Sweeper) settleLists(ctx context.Context, c policy.Caller, gone, away [
 			return workgroups.RemoveDeparted(ctx, tx, c, id, gone)
 		})
 		if err != nil {
-			slog.Warn("sweep skipped a list", "list", id, "error", err)
+			slog.WarnContext(ctx, "sweep skipped a list", "list", id, "error", err)
 		}
 	}
 	_, err = s.pool.Exec(ctx,

@@ -100,6 +100,9 @@ type Deps struct {
 	Questions *questions.Service
 	// Docs, when set, serves this repo's docs at /docs/mcp. See Docs.
 	Docs http.Handler
+	// AuditOpsKey is the t10-ops add-on's key for /audit routes. Empty, they
+	// answer 404.
+	AuditOpsKey string
 }
 
 // Server handles the API.
@@ -221,6 +224,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle(key, telemetry.Wrap(key, http.HandlerFunc(s.handleDeleteTenantType)))
 	key = "GET " + feedRoute
 	mux.Handle(key, telemetry.Wrap(key, http.HandlerFunc(s.handleModuleFeed)))
+	key = "GET " + auditItemRoute
+	mux.Handle(key, telemetry.Wrap(key, s.opsKey(s.handleAuditItem)))
 	key = "POST " + mcpRoute
 	mux.Handle(key, telemetry.Wrap(key, http.HandlerFunc(s.handleMCP)))
 	if s.Docs != nil {
@@ -250,6 +255,7 @@ func (s *Server) guard(rt route) http.Handler {
 			writeError(w, http.StatusForbidden, "forbidden", "this token can't use this route")
 			return
 		}
+		r = r.WithContext(telemetry.WithTenant(r.Context(), who.TenantID))
 		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 		rt.handler(w, r, policy.Caller{TenantID: who.TenantID, UserID: who.UserID})
 	})
@@ -283,6 +289,7 @@ func (s *Server) handleAttention(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_request", "name a tenant and a user")
 		return
 	}
+	r = r.WithContext(telemetry.WithTenant(r.Context(), caller.TenantID))
 	since := time.Now().Add(-attentionWindow)
 	if value := query.Get("since"); value != "" {
 		if since, err = time.Parse(time.RFC3339, value); err != nil {
@@ -436,26 +443,17 @@ func unauthorized(w http.ResponseWriter) {
 }
 
 // logged records the route, never the query or body: those hold other people's
-// words, and the Authorization header stays out too.
+// words, and the Authorization header stays out too. The line carries the
+// trace and tenant IDs the handler had.
 func logged(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
-		rec := &recorder{ResponseWriter: w, status: http.StatusOK}
-		next.ServeHTTP(rec, r)
-		if r.URL.Path != "/healthz" && r.URL.Path != "/readyz" {
-			slog.Info("request", "method", r.Method, "route", r.Pattern, "status", rec.status, "duration_ms", time.Since(start).Milliseconds())
-		}
+		telemetry.Logged(next, func(ctx context.Context, r *http.Request, status int) {
+			if r.URL.Path != "/healthz" && r.URL.Path != "/readyz" {
+				slog.InfoContext(ctx, "request", "method", r.Method, "route", r.Pattern, "status", status, "duration_ms", time.Since(start).Milliseconds())
+			}
+		}).ServeHTTP(w, r)
 	})
-}
-
-type recorder struct {
-	http.ResponseWriter
-	status int
-}
-
-func (r *recorder) WriteHeader(status int) {
-	r.status = status
-	r.ResponseWriter.WriteHeader(status)
 }
 
 func writeJSON(w http.ResponseWriter, status int, body any) { httpjson.Write(w, status, body) }
@@ -480,7 +478,7 @@ func failure(w http.ResponseWriter, r *http.Request, err error) {
 	}
 	status, code, message := classify(err)
 	if status == http.StatusInternalServerError {
-		slog.Error("request failed", "route", r.Pattern, "error", err)
+		slog.ErrorContext(r.Context(), "request failed", "route", r.Pattern, "error", err)
 	}
 	writeError(w, status, code, message)
 }
