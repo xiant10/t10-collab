@@ -98,6 +98,13 @@ func migrateBefore(t *testing.T, first string) (*pgxpool.Pool, context.Context) 
 	if _, err := pool.Exec(ctx, "DROP SCHEMA IF EXISTS collab CASCADE"); err != nil {
 		t.Fatal(err)
 	}
+	migrateUpTo(t, ctx, pool, first)
+	return pool, ctx
+}
+
+// migrateUpTo applies the migrations before first that aren't applied yet.
+func migrateUpTo(t *testing.T, ctx context.Context, pool *pgxpool.Pool, first string) {
+	t.Helper()
 	before := fstest.MapFS{}
 	names, err := fs.Glob(migrations, "migrations/*.sql")
 	if err != nil {
@@ -116,7 +123,6 @@ func migrateBefore(t *testing.T, first string) (*pgxpool.Pool, context.Context) 
 	if err := pgdb.Migrate(ctx, pool, pgdb.Migrations{FS: before, Schema: "collab", Lock: migrationLock}); err != nil {
 		t.Fatal(err)
 	}
-	return pool, ctx
 }
 
 // schemaShape is collab's tables, columns, constraints and indexes by name,
@@ -161,9 +167,8 @@ func TestAListBecomesAWorkGroup(t *testing.T) {
 		}
 	}
 	shape := schemaShape(t, ctx, pool)
-	if err := Migrate(ctx, pool); err != nil {
-		t.Fatal(err)
-	}
+	// 0018 alone: its rollback record undoes only it.
+	migrateUpTo(t, ctx, pool, "migrations/0019")
 	var kinds, details, intake, definition string
 	var members, workflows, items int
 	err := pool.QueryRow(ctx, `

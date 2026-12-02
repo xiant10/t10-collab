@@ -130,5 +130,5 @@ make test-db   # every test against it, one package at a time
   - `question`: asked (`state=open`), answered, withdrawn, re-addressed, or closed when its asker stops holding the item (logged where the change records its event, since a trigger closes it).
   - `tool call`: `tool`, `account`, `grant` and `ok`; refused or failed, `code` and, for a missing scope, `needs`.
   - `event posted` and `event retry`: each event for an agent account, with `kind`, `ref`, `for` and its `attempt`.
-  - `deprecated_name`: a request that used an old name.
+  - `agent stalled` and `agent stall cleared`: a stall mark made from a run result, with `item`, `account`, `firing` and who was `notified`, and its clearing, with the event that cleared it.
 - One item's facts for an operator: `GET /audit/work-items/{id}` with the bearer `AUDIT_OPS_KEY`, which the t10-ops add-on reads as the audit kind `work_items`. A test feeds in a title, note, output value, question and comment and checks neither the lines nor the route answers them.

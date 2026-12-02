@@ -110,14 +110,14 @@ func VisibleSQL(tenant, user string) string {
 
 // TiesSQL is a LATERAL subquery, on work_items alias i, of how the caller stands
 // to each item: tie_creator, tie_owner, tie_collaborator, tie_recipient,
-// tie_list_member and tie_unowned, as RelationTo reads them for one item. With
+// tie_work_group_member and tie_unowned, as RelationTo reads them for one item. With
 // VisibleSQL and RelationTo it must change together.
 func TiesSQL(user string) string {
 	return fmt.Sprintf(`(SELECT i.creator_id = %[1]s AS tie_creator,
 		EXISTS (SELECT 1 FROM collab.work_item_owners o WHERE o.tenant_id = i.tenant_id AND o.item_id = i.id AND o.user_id = %[1]s) AS tie_owner,
 		EXISTS (SELECT 1 FROM collab.work_item_collaborators c WHERE c.tenant_id = i.tenant_id AND c.item_id = i.id AND c.user_id = %[1]s) AS tie_collaborator,
 		EXISTS (SELECT 1 FROM collab.offers f WHERE f.tenant_id = i.tenant_id AND f.item_id = i.id AND f.to_user_id = %[1]s AND f.state = 'pending') AS tie_recipient,
-		EXISTS (SELECT 1 FROM collab.work_group_members m WHERE m.tenant_id = i.tenant_id AND m.work_group_id = i.work_group_id AND m.user_id = %[1]s) AS tie_list_member,
+		EXISTS (SELECT 1 FROM collab.work_group_members m WHERE m.tenant_id = i.tenant_id AND m.work_group_id = i.work_group_id AND m.user_id = %[1]s) AS tie_work_group_member,
 		NOT EXISTS (SELECT 1 FROM collab.work_item_owners o WHERE o.tenant_id = i.tenant_id AND o.item_id = i.id) AS tie_unowned)`, user)
 }
 
@@ -176,7 +176,7 @@ func (r Relation) Tie() string {
 
 // TieSQL is Tie in SQL, over TiesSQL's columns.
 const TieSQL = `CASE WHEN tie_owner THEN 'owner' WHEN tie_creator THEN 'creator' WHEN tie_collaborator THEN 'collaborator'
-	WHEN tie_recipient THEN 'recipient' WHEN tie_list_member THEN 'work_group_member' ELSE 'manager' END`
+	WHEN tie_recipient THEN 'recipient' WHEN tie_work_group_member THEN 'work_group_member' ELSE 'manager' END`
 
 // CanRead covers reading and commenting. Declining ends access, because a
 // recipient is a Recipient only while the offer is pending.

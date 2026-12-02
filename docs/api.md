@@ -40,8 +40,8 @@ Users see these as "tasks".
 | Method and path | Does |
 | --- | --- |
 | `POST /v1/work-items` | Create an item owned by the caller. With `send`, also send it. With `work_group_id`, put it on a work group the caller is on, and with `unowned: true` leave it there for any member to claim. `type`, `fields` and `subject_ref` make it a module's [typed item](types.md) |
-| `GET /v1/work-items` | Items the caller can see. Filters: `view` (`owned`, `sent`, `collaborating`, `work_group` with `work_group`, `reports`, `claimable`, `asked`: items with a question open to the caller), `status` (`todo`, `doing`, `done`, `cancelled`, or `open` for the first two), `q` (title contains), `due_from`, `due_before`, `type`, `module`, `subject` |
-| `GET /v1/work-items/{id}` | One item, plus `can` (what the caller may do), `moves` (a typed item's transitions the caller may take now), `pending_offers`, `working` (agents expected to act on it now), `mention` (the latest comment that named the caller) and, on a work group with a workflow, `workflow` |
+| `GET /v1/work-items` | Items the caller can see. Filters: `view` (`owned`, `sent`, `collaborating`, `work_group` with `work_group`, `reports`, `claimable`, `asked`: items with a question open to the caller, `stalled`: items with an agent teammate stalled on them whose notice went to the caller), `status` (`todo`, `doing`, `done`, `cancelled`, or `open` for the first two), `q` (title contains), `due_from`, `due_before`, `type`, `module`, `subject` |
+| `GET /v1/work-items/{id}` | One item, plus `can` (what the caller may do), `moves` (a typed item's transitions the caller may take now), `pending_offers`, `working` (agents expected to act on it now), `mention` (the latest comment that named the caller), `stalled` (agent teammates whose run ended without acting on it: see [Stalled agents](workflows.md#stalled-agents)) and, on a work group with a workflow, `workflow` |
 | `PATCH /v1/work-items/{id}` | Change `title`, `description`, `priority`, `status`, `due_at` (null clears it) or `fields` (merged; null clears a key). Needs `version` |
 | `GET /v1/types` | The [item types](types.md) in the caller's tenant, `collab.task` first, so a client can draw any item's fields |
 | `DELETE /v1/work-items/{id}` | Soft delete, for any owner, or the creator of an unowned work group item |
@@ -127,10 +127,10 @@ An owner of an item asks a member who can read it, keeping the item. [`questions
 | Method and path | Does |
 | --- | --- |
 | `GET /v1/work-groups` | The work groups the caller is on, with `counts` and `has_workflow`. `archived=true` lists archived ones |
-| `POST /v1/work-groups` | Create one: `{name, client_ref?}`. The caller owns it. A retry with the same `client_ref` returns the work group the first call made |
+| `POST /v1/work-groups` | Create one: `{name, client_ref?, template?}`. The caller owns it. A retry with the same `client_ref` returns the work group the first call made. `template`, at most 64 characters, names the template a client made it from; collab stores it and never acts on it |
 | `GET /v1/work-groups/{id}` | One work group with its `members`, `workflow` and `charter` |
-| `PATCH /v1/work-groups/{id}` | `{name?, archived?, org_unit_id?}`. A unit link fills its members from that org unit, and `""` clears it |
-| `PUT /v1/work-groups/{id}/members/{user}` | Add a member, or change their `role` (`owner` or `member`) |
+| `PATCH /v1/work-groups/{id}` | `{name?, archived?, org_unit_id?, template?}`. A unit link fills its members from that org unit, and `""` clears it or the template |
+| `PUT /v1/work-groups/{id}/members/{user}` | Add a member, or change their `role` (`owner` or `member`) and `team_role`, the role they fill on the team, such as `builder` (at most 64 characters; left out it stays, `""` clears it). Collab stores `team_role` and never acts on it |
 | `DELETE /v1/work-groups/{id}/members/{user}` | Remove a member as a work group owner, or leave as yourself. A member who comes from the unit link answers `409 managed_by_unit` |
 
 ## People, units and notifications
@@ -164,7 +164,8 @@ These need a tenant admin, or a member holding `work:admin` from `auth-server`.
 | Method and path | Does |
 | --- | --- |
 | `GET /v1/module` | The manifest: `id: collab`, `api_version: 1`, `action_prefix: work`, `features`, and `trigger_events`, the event kinds automations can fire on |
-| `GET /internal/v1/attention?tenant=&user=&since=` | Counts for `t10-notify`'s digest, such as offers to answer and items overdue, with no titles or names. Only `t10-notify`'s service token may call it |
+| `GET /internal/v1/attention?tenant=&user=&since=` | Counts for `t10-notify`'s digest, such as offers to answer, items overdue and `agents_stalled`, with no titles or names. Only `t10-notify`'s service token may call it |
+| `POST /v1/runs` | How a run about one of collab's items ended, `{firing, ref, principal, tenant, state, started_at, finished_at}`, from t10-automations' service token only. See [Stalled agents](workflows.md#stalled-agents) |
 | `PUT /internal/v1/types/{type}` | A module declares an [item type](types.md). Only the owning module's service token, `t10-<module>`, may call it |
 | `PUT`, `DELETE /internal/v1/types/{type}/tenants/{tenant}` | The owning module tailors a type for one tenant, or puts it back on the default. See [tenant versions](types.md#tenant-versions) |
 | `GET /internal/v1/events?module=&after=&limit=` | The events about a module's [typed items](types.md#telling-the-owning-module), from every tenant, for that module's service token only |
@@ -233,7 +234,7 @@ For each change that concerns an agent account, collab posts an event to `t10-au
 
 | Field | Means |
 | --- | --- |
-| `kind` | `work.offered`, `work.assigned` (assignments, reassignments and workflow moves), `work.accepted`, `work.declined`, `work.commented`, `work_group.item_added` (until the old names go, also sent as `list.item_added` for the same event: see [Old names](#old-names)), `work.asked` (a question to it, or one re-addressed to it) or `work.answered` (the answer to its question) |
+| `kind` | `work.offered`, `work.assigned` (assignments, reassignments and workflow moves), `work.accepted`, `work.declined`, `work.commented`, `work_group.item_added`, `work.asked` (a question to it, or one re-addressed to it) or `work.answered` (the answer to its question) |
 | `for` | The agent account it concerns |
 | `actor` | Who made the change, a person or an agent |
 | `cause_grant`, `cause_chain` | When an agent made it: the grant of its tool call, and that grant's chain, root first |
@@ -243,22 +244,15 @@ The payload holds IDs only. A run reads the item through its own tools.
 
 ## Old names
 
-A work group was called a list until `rename-list-to-work-group`. For one release collab still reads the old names and answers with both, so a client or agent made before it keeps working:
-
-- `/v1/lists/...`, `/v1/work-items/{id}/list`, `/v1/admin/departures/lists/...` and `/v1/admin/intake-lists` answer as their `work-groups` routes.
-- In requests, at any depth, the keys `list_id`, `from_list_id` and `lists` are read as `work_group_id`, `from_work_group_id` and `work_groups`; the query parameter `list` as `work_group`; `view=list` as `view=work_group`; `collab:list:<id>` as `collab:work_group:<id>`; `list_member` as `work_group_member`; and an object type `list` as `work_group`. When a request sends both names, the new one wins.
-- Answers carry `list_id`, `from_list_id` and `lists` beside each new key.
-- `list.item_added` is sent beside `work_group.item_added`, so an intake automation that names the old kind keeps firing. Workbench swaps it for the new one when it brings a teammate up to date.
-
-Each request that used an old name is logged as `deprecated_name`, with the names, the path and the client's User-Agent. Once a release passes with none, `remove-list-aliases` removes them.
+A work group was called a list until `rename-list-to-work-group`. The old names (`/v1/lists`, `list_id`, `lists`, `collab:list:`, `list_member`, `list.item_added`) are gone since `fix-team-lifecycle`: `/v1/lists` answers 404, and a tool call with `list_id` is refused as a field the tool doesn't take.
 
 ## Operators' audit
 
 `GET /audit/work-items/{id}` answers one item's facts to the t10-ops add-on, so an operator can tell why a task an agent holds didn't move without reading collab's database. It takes only the bearer `AUDIT_OPS_KEY` and answers `404` to anything else, to an unknown item, and to every request while the setting is empty.
 
-The answer holds IDs, stages, states and times: the item's tenant, type, status, version, owners, work group, stage and its name, round and the workflow's lead; its hand-offs (stages, result, round, by, for, time and the names of the outputs given); its questions (asker, the one asked, state and times); its offers (from, to, mode, state and times); and its latest 50 events (kind, actor, grant and time). It never answers a title, description, comment, note, output value, question or answer text, or charter.
+The answer holds IDs, stages, states and times: the item's tenant, type, status, version, owners, work group, stage and its name, round and the workflow's lead; its hand-offs (stages, result, round, by, for, time and the names of the outputs given); its questions (asker, the one asked, state and times); its offers (from, to, mode, state and times); its stall marks (agent, firing, since and who was told); and its latest 50 events (kind, actor, grant and time). It never answers a title, description, comment, note, output value, question or answer text, or charter.
 
-collab's log lines carry the request's `trace_id` and its `tenant_id`, and an agent's tool call that carried its turn's traceparent logs under the turn's ID. Moves log `handoff`, questions `question` with their state, agent tool calls `tool call` with a `code` and the scope `needs` when refused, and events for agent accounts `event posted` or `event retry`. None holds what people or agents wrote.
+collab's log lines carry the request's `trace_id` and its `tenant_id`, and an agent's tool call that carried its turn's traceparent logs under the turn's ID. Moves log `handoff`, questions `question` with their state, agent tool calls `tool call` with a `code` and the scope `needs` when refused, events for agent accounts `event posted` or `event retry`, and stall marks `agent stalled` and `agent stall cleared`. None holds what people or agents wrote.
 
 ## Error codes
 

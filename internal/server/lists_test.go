@@ -55,14 +55,14 @@ func TestListMembersSeeAndEditEveryItem(t *testing.T) {
 	h.wantError("bob", "PATCH", "/v1/work-items/"+item, map[string]any{"version": 2, "status": "cancelled"}, http.StatusForbidden, "forbidden")
 	h.wantError("dan", "GET", "/v1/work-items/"+item, nil, http.StatusNotFound, "not_found")
 
-	found := h.want("bob", "GET", "/v1/work-items?view=list&list="+list, nil, http.StatusOK)["items"].([]any)
+	found := h.want("bob", "GET", "/v1/work-items?view=work_group&work_group="+list, nil, http.StatusOK)["items"].([]any)
 	if len(found) != 1 {
-		t.Errorf("view=list = %v", found)
+		t.Errorf("view=work_group = %v", found)
 	}
-	if got := h.want("dan", "GET", "/v1/work-items?view=list&list="+list, nil, http.StatusOK)["items"].([]any); len(got) != 0 {
+	if got := h.want("dan", "GET", "/v1/work-items?view=work_group&work_group="+list, nil, http.StatusOK)["items"].([]any); len(got) != 0 {
 		t.Errorf("an outsider saw %v", got)
 	}
-	h.wantError("bob", "GET", "/v1/work-items?view=list", nil, http.StatusBadRequest, "invalid_request")
+	h.wantError("bob", "GET", "/v1/work-items?view=work_group", nil, http.StatusBadRequest, "invalid_request")
 
 	// Removal moves no items, and ends access that came only from the work group.
 	h.want("ada", "DELETE", "/v1/work-groups/"+list+"/members/bob", nil, http.StatusNoContent)

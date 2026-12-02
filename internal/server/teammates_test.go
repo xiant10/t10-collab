@@ -387,8 +387,8 @@ func TestATeammateClaimsFromItsList(t *testing.T) {
 	h.want("ada", "PUT", "/v1/work-groups/"+list+"/members/acc_lead", map[string]any{"role": "member"}, http.StatusNoContent)
 	h.clearOutbox()
 	item := h.want("ada", "POST", "/v1/work-items", map[string]any{"title": "New lead", "work_group_id": list, "unowned": true}, http.StatusCreated)["id"].(string)
-	// Until remove-list-aliases, intakes made before the rename get the old kind too.
-	if got := h.outbox(); len(got) != 2 || got[0].kind != "work_group.item_added" || got[1].kind != "list.item_added" || got[0].forUser != "acc_lead" || got[1].forUser != "acc_lead" {
+	// One event, under its new name only.
+	if got := h.outbox(); len(got) != 1 || got[0].kind != "work_group.item_added" || got[0].forUser != "acc_lead" {
 		t.Fatalf("outbox: %+v", got)
 	}
 	if r := call(t, ts.URL, "teammate:acc_lead", "work_claim", map[string]any{"id": item}); r.failed {

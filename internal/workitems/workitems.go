@@ -44,6 +44,9 @@ const (
 	ViewClaimable = "claimable"
 	// ViewAsked is the items with a question open to the caller.
 	ViewAsked = "asked"
+	// ViewStalled is the items with an agent stalled on them whose notice
+	// went to the caller.
+	ViewStalled = "stalled"
 )
 
 // StatusOpen filters for todo and doing together. It's never an item's status.
@@ -728,6 +731,8 @@ func (s *Service) List(ctx context.Context, c policy.Caller, f Filter) ([]Item, 
 		   AND EXISTS (SELECT 1 FROM collab.work_group_members v WHERE v.tenant_id = i.tenant_id AND v.work_group_id = i.work_group_id AND v.user_id = $2)
 		   AND EXISTS (SELECT 1 FROM collab.work_groups l WHERE l.tenant_id = i.tenant_id AND l.id = i.work_group_id AND l.archived_at IS NULL)
 		   AND NOT EXISTS (SELECT 1 FROM collab.work_item_owners o WHERE o.tenant_id = i.tenant_id AND o.item_id = i.id)`
+	case ViewStalled:
+		view = "AND EXISTS (SELECT 1 FROM collab.stalls v WHERE v.tenant_id = i.tenant_id AND v.item_id = i.id AND v.notified_user_id = $2)"
 	case ViewAsked:
 		view = "AND EXISTS (SELECT 1 FROM collab.questions v WHERE v.tenant_id = i.tenant_id AND v.item_id = i.id AND v.to_user_id = $2 AND v.state = 'open')"
 	default:

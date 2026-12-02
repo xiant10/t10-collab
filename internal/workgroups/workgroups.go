@@ -62,13 +62,19 @@ type Member struct {
 	// Holds says a person who is a plain member agreed to hold stages of the
 	// list's workflow. Owners and agent accounts need not.
 	Holds bool `json:"holds,omitempty"`
+	// TeamRole is the role a client says this member fills on the team, such
+	// as builder. Collab stores it and never acts on it.
+	TeamRole string `json:"team_role,omitempty"`
 }
 
 // WorkGroup is a named group of items and the people who manage them.
 type WorkGroup struct {
-	ID         string     `json:"id"`
-	Name       string     `json:"name"`
-	OrgUnitID  string     `json:"org_unit_id,omitempty"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	OrgUnitID string `json:"org_unit_id,omitempty"`
+	// Template is the template a client made it from, such as software.
+	// Collab stores it and never acts on it.
+	Template   string     `json:"template,omitempty"`
 	CreatedAt  time.Time  `json:"created_at"`
 	ArchivedAt *time.Time `json:"archived_at"`
 	// Members is filled on a single read.
@@ -110,11 +116,26 @@ func cleanName(name string) (string, error) {
 // maxClientRef bounds a work group's client_ref.
 const maxClientRef = 100
 
-// Create adds a work group owned by the caller. A clientRef makes a retry return the
-// list the first call made, while the caller is still on it.
-func (s *Service) Create(ctx context.Context, c policy.Caller, name, clientRef string) (WorkGroup, error) {
+// maxLabel bounds a work group's template and a member's team_role.
+const maxLabel = 64
+
+func cleanLabel(label string) (string, error) {
+	label = strings.TrimSpace(label)
+	if utf8.RuneCountInString(label) > maxLabel {
+		return "", ErrInvalid
+	}
+	return label, nil
+}
+
+// Create adds a work group owned by the caller, with the template a client
+// made it from, if any. A clientRef makes a retry return the work group the
+// first call made, while the caller is still on it.
+func (s *Service) Create(ctx context.Context, c policy.Caller, name, clientRef, template string) (WorkGroup, error) {
 	name, err := cleanName(name)
 	if err != nil {
+		return WorkGroup{}, err
+	}
+	if template, err = cleanLabel(template); err != nil {
 		return WorkGroup{}, err
 	}
 	if len(clientRef) > maxClientRef {
@@ -131,10 +152,10 @@ func (s *Service) Create(ctx context.Context, c policy.Caller, name, clientRef s
 			return WorkGroup{}, fmt.Errorf("read work group by client_ref: %w", err)
 		}
 	}
-	l := WorkGroup{ID: ids.New("lst"), Name: name}
+	l := WorkGroup{ID: ids.New("lst"), Name: name, Template: template}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		err := tx.QueryRow(ctx, "INSERT INTO collab.work_groups (tenant_id, id, name, created_by, client_ref) VALUES ($1, $2, $3, $4, NULLIF($5, '')) RETURNING created_at",
-			c.TenantID, l.ID, name, c.UserID, clientRef).Scan(&l.CreatedAt)
+		err := tx.QueryRow(ctx, "INSERT INTO collab.work_groups (tenant_id, id, name, created_by, client_ref, template) VALUES ($1, $2, $3, $4, NULLIF($5, ''), NULLIF($6, '')) RETURNING created_at",
+			c.TenantID, l.ID, name, c.UserID, clientRef, template).Scan(&l.CreatedAt)
 		if err != nil {
 			return fmt.Errorf("insert work group: %w", err)
 		}
@@ -145,9 +166,9 @@ func (s *Service) Create(ctx context.Context, c policy.Caller, name, clientRef s
 		}
 		return activity.Record(ctx, tx, c, activity.Change{Kind: "work_group.created", Detail: map[string]any{"work_group_id": l.ID}})
 	})
-	if db.IsUniqueViolation(err, "lists_client_ref") {
+	if db.IsUniqueViolation(err, "work_groups_client_ref") {
 		// Another call with the same ref made it first.
-		return s.Create(ctx, c, name, clientRef)
+		return s.Create(ctx, c, name, clientRef, template)
 	}
 	if err != nil {
 		return WorkGroup{}, err
@@ -155,11 +176,11 @@ func (s *Service) Create(ctx context.Context, c policy.Caller, name, clientRef s
 	return l, nil
 }
 
-const listColumns = "l.id, l.name, COALESCE(l.org_unit_id, ''), l.created_at, l.archived_at"
+const listColumns = "l.id, l.name, COALESCE(l.org_unit_id, ''), COALESCE(l.template, ''), l.created_at, l.archived_at"
 
 func scanList(row pgx.Row) (WorkGroup, error) {
 	var l WorkGroup
-	err := row.Scan(&l.ID, &l.Name, &l.OrgUnitID, &l.CreatedAt, &l.ArchivedAt)
+	err := row.Scan(&l.ID, &l.Name, &l.OrgUnitID, &l.Template, &l.CreatedAt, &l.ArchivedAt)
 	return l, err
 }
 
@@ -187,7 +208,7 @@ func (s *Service) Mine(ctx context.Context, c policy.Caller, archived bool, curs
 	found, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (WorkGroup, error) {
 		var l WorkGroup
 		var n Counts
-		err := row.Scan(&l.ID, &l.Name, &l.OrgUnitID, &l.CreatedAt, &l.ArchivedAt, &n.Open, &n.Unclaimed, &n.Members, &l.HasWorkflow)
+		err := row.Scan(&l.ID, &l.Name, &l.OrgUnitID, &l.Template, &l.CreatedAt, &l.ArchivedAt, &n.Open, &n.Unclaimed, &n.Members, &l.HasWorkflow)
 		l.Counts = &n
 		return l, err
 	})
@@ -248,7 +269,7 @@ func read(ctx context.Context, q interface {
 	if err != nil {
 		return WorkGroup{}, fmt.Errorf("read work group: %w", err)
 	}
-	rows, err := q.Query(ctx, "SELECT user_id, role, source, holds_at IS NOT NULL FROM collab.work_group_members WHERE tenant_id = $1 AND work_group_id = $2 ORDER BY user_id", tenantID, id)
+	rows, err := q.Query(ctx, "SELECT user_id, role, source, holds_at IS NOT NULL, COALESCE(team_role, '') FROM collab.work_group_members WHERE tenant_id = $1 AND work_group_id = $2 ORDER BY user_id", tenantID, id)
 	if err != nil {
 		return WorkGroup{}, fmt.Errorf("read work group members: %w", err)
 	}
@@ -290,8 +311,10 @@ func (p *LinkPatch) UnmarshalJSON(data []byte) error {
 
 // Patch changes a work group. Nil fields stay as they are.
 type Patch struct {
-	Name      *string   `json:"name"`
-	Archived  *bool     `json:"archived"`
+	Name     *string `json:"name"`
+	Archived *bool   `json:"archived"`
+	// Template replaces the template's label; empty clears it.
+	Template  *string   `json:"template"`
 	OrgUnitID LinkPatch `json:"org_unit_id"`
 }
 
@@ -326,6 +349,15 @@ func (s *Service) Update(ctx context.Context, c policy.Caller, id string, p Patc
 			}
 			if _, err := tx.Exec(ctx, "UPDATE collab.work_groups SET name = $3 WHERE tenant_id = $1 AND id = $2", c.TenantID, id, name); err != nil {
 				return fmt.Errorf("rename work group: %w", err)
+			}
+		}
+		if p.Template != nil {
+			template, err := cleanLabel(*p.Template)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, "UPDATE collab.work_groups SET template = NULLIF($3, '') WHERE tenant_id = $1 AND id = $2", c.TenantID, id, template); err != nil {
+				return fmt.Errorf("set work group template: %w", err)
 			}
 		}
 		if p.Archived != nil {
@@ -415,14 +447,22 @@ func ownerCount(ctx context.Context, tx pgx.Tx, tenantID, listID string) (int, e
 	return n, nil
 }
 
-// PutMember adds someone or changes their role. Doing this to an org member makes
-// them manual, so they stay after leaving the unit.
-func (s *Service) PutMember(ctx context.Context, c policy.Caller, id, userID, role string) error {
+// PutMember adds someone or changes their role, and with teamRole set, the role
+// they fill on the team; nil keeps the one they have. Doing this to an org
+// member makes them manual, so they stay after leaving the unit.
+func (s *Service) PutMember(ctx context.Context, c policy.Caller, id, userID, role string, teamRole *string) error {
 	if role == "" {
 		role = RoleMember
 	}
 	if role != RoleOwner && role != RoleMember {
 		return ErrInvalid
+	}
+	setTeamRole, label := teamRole != nil, ""
+	if setTeamRole {
+		var err error
+		if label, err = cleanLabel(*teamRole); err != nil {
+			return err
+		}
 	}
 	if _, err := s.Read(ctx, c, id); err != nil {
 		return err
@@ -454,11 +494,12 @@ func (s *Service) PutMember(ctx context.Context, c policy.Caller, id, userID, ro
 			}
 		}
 		if _, err := tx.Exec(ctx,
-			`INSERT INTO collab.work_group_members (tenant_id, work_group_id, user_id, role, source) VALUES ($1, $2, $3, $4, 'manual')
+			`INSERT INTO collab.work_group_members (tenant_id, work_group_id, user_id, role, source, team_role) VALUES ($1, $2, $3, $4, 'manual', NULLIF($6, ''))
 			 ON CONFLICT (tenant_id, work_group_id, user_id) DO UPDATE SET role = $4, source = 'manual',
+			   team_role = CASE WHEN $5 THEN NULLIF($6, '') ELSE work_group_members.team_role END,
 			   -- An owner made a member keeps the stages they held as an owner.
 			   holds_at = CASE WHEN work_group_members.role = 'owner' AND $4 = 'member' THEN COALESCE(work_group_members.holds_at, now()) ELSE work_group_members.holds_at END`,
-			c.TenantID, id, userID, role); err != nil {
+			c.TenantID, id, userID, role, setTeamRole, label); err != nil {
 			return fmt.Errorf("put member: %w", err)
 		}
 		if err := activity.Record(ctx, tx, c, activity.Change{

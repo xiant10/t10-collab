@@ -62,7 +62,7 @@ func (s *Service) Find(ctx context.Context, c policy.Caller, q Query) ([]Standin
 		FROM collab.work_items i CROSS JOIN LATERAL ` + policy.TiesSQL("$2") + ` t
 		WHERE ` + policy.VisibleSQL("$1", "$2") + " OR " + policy.ReportsSQL("$1", "$3::text[]")
 	sql := "WITH scoped AS (" + scoped + "), found AS (SELECT * FROM scoped i WHERE " + where + " ORDER BY " + q.Order + ` LIMIT $4)
-		SELECT ` + itemColumns + `, tie_creator, tie_owner, tie_collaborator, tie_recipient, tie_list_member, tie_unowned,
+		SELECT ` + itemColumns + `, tie_creator, tie_owner, tie_collaborator, tie_recipient, tie_work_group_member, tie_unowned,
 		  pending_offers, comment_count, ` + workingSQL + `
 		FROM found i ORDER BY ` + q.Order
 	rows, err := s.pool.Query(ctx, sql, append([]any{c.TenantID, c.UserID, reports, q.Limit}, q.Args...)...)
