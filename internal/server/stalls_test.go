@@ -248,3 +248,27 @@ func strings65() string {
 	}
 	return string(out)
 }
+
+func TestTheOldListNamesAreGone(t *testing.T) {
+	h := newHarness(t)
+	ts := h.teammateServer()
+	if got, out := h.as("ada", "GET", "/v1/lists", nil); got != http.StatusNotFound {
+		t.Errorf("/v1/lists = %d %v", got, out)
+	}
+	list := h.want("ada", "POST", "/v1/work-groups", map[string]any{"name": "Leads"}, http.StatusCreated)
+	if _, old := list["list_id"]; old {
+		t.Errorf("an answer carries an old key: %v", list)
+	}
+	h.want("ada", "PUT", "/v1/work-groups/"+list["id"].(string)+"/members/acc_lead", map[string]any{"role": "member"}, http.StatusNoContent)
+	// An agent with an old prompt is refused, and no task is made.
+	if r := call(t, ts.URL, "teammate:acc_lead", "work_create", map[string]any{"title": "From an old prompt", "list_id": list["id"]}); !r.failed {
+		t.Fatalf("work_create with list_id: %+v", r)
+	}
+	var n int
+	if err := h.pool.QueryRow(context.Background(), "SELECT count(*) FROM collab.work_items WHERE title = 'From an old prompt'").Scan(&n); err != nil || n != 0 {
+		t.Errorf("tasks made = %d, %v", n, err)
+	}
+	if slices.Contains(manifest["trigger_events"].([]string), "list.item_added") {
+		t.Error("the manifest still lists list.item_added")
+	}
+}

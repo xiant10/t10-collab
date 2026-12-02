@@ -400,11 +400,11 @@ func TestATaskMadeElsewhereJoinsAListAndItsWorkflow(t *testing.T) {
 	}}, http.StatusOK)
 	item := h.want("carol", "POST", "/v1/work-items", map[string]any{"title": "From a conversation"}, http.StatusCreated)["id"].(string)
 	// Only an owner moves it, and only onto a work group they're on.
-	h.wantError("bob", "PUT", "/v1/work-items/"+item+"/list", map[string]any{"work_group_id": list}, http.StatusNotFound, "not_found")
+	h.wantError("bob", "PUT", "/v1/work-items/"+item+"/work-group", map[string]any{"work_group_id": list}, http.StatusNotFound, "not_found")
 	other := h.want("bob", "POST", "/v1/work-groups", map[string]any{"name": "Bob's"}, http.StatusCreated)["id"].(string)
-	h.wantError("carol", "PUT", "/v1/work-items/"+item+"/list", map[string]any{"work_group_id": other}, http.StatusNotFound, "not_found")
+	h.wantError("carol", "PUT", "/v1/work-items/"+item+"/work-group", map[string]any{"work_group_id": other}, http.StatusNotFound, "not_found")
 
-	moved := h.want("carol", "PUT", "/v1/work-items/"+item+"/list", map[string]any{"work_group_id": list}, http.StatusOK)
+	moved := h.want("carol", "PUT", "/v1/work-items/"+item+"/work-group", map[string]any{"work_group_id": list}, http.StatusOK)
 	if moved["work_group_id"] != list || moved["stage"] != "stg_build" {
 		t.Fatalf("moved = %v", moved)
 	}
@@ -417,7 +417,7 @@ func TestATaskMadeElsewhereJoinsAListAndItsWorkflow(t *testing.T) {
 	mine := h.want("carol", "POST", "/v1/work-items", map[string]any{"title": "Mine", "work_group_id": list}, http.StatusCreated)["id"].(string)
 	h.want("carol", "POST", "/v1/work-items/"+mine+"/stage", map[string]any{}, http.StatusOK)
 	h.wantStage("carol", mine, "Build", "carol", 0)
-	off := h.want("carol", "PUT", "/v1/work-items/"+mine+"/list", map[string]any{"work_group_id": ""}, http.StatusOK)
+	off := h.want("carol", "PUT", "/v1/work-items/"+mine+"/work-group", map[string]any{"work_group_id": ""}, http.StatusOK)
 	if off["work_group_id"] != nil || off["stage"] != nil || !slices.Equal(strs(off["owners"]), []string{"carol"}) {
 		t.Errorf("off = %v", off)
 	}

@@ -267,7 +267,7 @@ func TestOnlyParticipantsReadAParticipantsItem(t *testing.T) {
 
 	// It never reaches a work group or a collaborator.
 	h.wantError("ada", "PUT", "/v1/work-items/"+ask+"/collaborators/dan", nil, http.StatusConflict, "not_for_type")
-	h.wantError("ada", "PUT", "/v1/work-items/"+ask+"/list", map[string]any{"work_group_id": list}, http.StatusConflict, "not_for_type")
+	h.wantError("ada", "PUT", "/v1/work-items/"+ask+"/work-group", map[string]any{"work_group_id": list}, http.StatusConflict, "not_for_type")
 	h.wantError("ada", "POST", "/v1/work-items", map[string]any{"title": "Ask", "type": "sales.presales", "work_group_id": list}, http.StatusConflict, "not_for_type")
 	h.want("ada", "PUT", "/v1/work-items/"+team+"/collaborators/dan", nil, http.StatusNoContent)
 

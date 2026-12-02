@@ -234,7 +234,7 @@ For each change that concerns an agent account, collab posts an event to `t10-au
 
 | Field | Means |
 | --- | --- |
-| `kind` | `work.offered`, `work.assigned` (assignments, reassignments and workflow moves), `work.accepted`, `work.declined`, `work.commented`, `work_group.item_added` (until the old names go, also sent as `list.item_added` for the same event: see [Old names](#old-names)), `work.asked` (a question to it, or one re-addressed to it) or `work.answered` (the answer to its question) |
+| `kind` | `work.offered`, `work.assigned` (assignments, reassignments and workflow moves), `work.accepted`, `work.declined`, `work.commented`, `work_group.item_added`, `work.asked` (a question to it, or one re-addressed to it) or `work.answered` (the answer to its question) |
 | `for` | The agent account it concerns |
 | `actor` | Who made the change, a person or an agent |
 | `cause_grant`, `cause_chain` | When an agent made it: the grant of its tool call, and that grant's chain, root first |
@@ -244,14 +244,7 @@ The payload holds IDs only. A run reads the item through its own tools.
 
 ## Old names
 
-A work group was called a list until `rename-list-to-work-group`. For one release collab still reads the old names and answers with both, so a client or agent made before it keeps working:
-
-- `/v1/lists/...`, `/v1/work-items/{id}/list`, `/v1/admin/departures/lists/...` and `/v1/admin/intake-lists` answer as their `work-groups` routes.
-- In requests, at any depth, the keys `list_id`, `from_list_id` and `lists` are read as `work_group_id`, `from_work_group_id` and `work_groups`; the query parameter `list` as `work_group`; `view=list` as `view=work_group`; `collab:list:<id>` as `collab:work_group:<id>`; `list_member` as `work_group_member`; and an object type `list` as `work_group`. When a request sends both names, the new one wins.
-- Answers carry `list_id`, `from_list_id` and `lists` beside each new key.
-- `list.item_added` is sent beside `work_group.item_added`, so an intake automation that names the old kind keeps firing. Workbench swaps it for the new one when it brings a teammate up to date.
-
-Each request that used an old name is logged as `deprecated_name`, with the names, the path and the client's User-Agent. Once a release passes with none, `remove-list-aliases` removes them.
+A work group was called a list until `rename-list-to-work-group`. The old names (`/v1/lists`, `list_id`, `lists`, `collab:list:`, `list_member`, `list.item_added`) are gone since `fix-team-lifecycle`: `/v1/lists` answers 404, and a tool call with `list_id` is refused as a field the tool doesn't take.
 
 ## Operators' audit
 

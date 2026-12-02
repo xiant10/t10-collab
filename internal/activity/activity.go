@@ -108,18 +108,12 @@ func Record(ctx context.Context, tx pgx.Tx, c policy.Caller, ch Change) error {
 			// two passing an item, so either count stops the firing.
 			hops = max(sends, comments)
 		}
-		kinds := []string{kind}
-		if old, ok := OldAgentEvents[kind]; ok {
-			kinds = append(kinds, old)
-		}
-		for _, kind := range kinds {
-			_, err = tx.Exec(ctx,
-				`INSERT INTO collab.outbox (tenant_id, id, event_id, kind, item_id, for_user_id, actor_user_id, cause_grant_id, cause_chain, hops)
-				 VALUES ($1, $2, $3, $4, NULLIF($5, ''), $6, $7, NULLIF($8, ''), $9, $10)`,
-				c.TenantID, ids.New("obx"), eventID, kind, ch.ItemID, userID, c.UserID, c.GrantID, causeChain(c), max(hops, 0))
-			if err != nil {
-				return fmt.Errorf("write outbox: %w", err)
-			}
+		_, err = tx.Exec(ctx,
+			`INSERT INTO collab.outbox (tenant_id, id, event_id, kind, item_id, for_user_id, actor_user_id, cause_grant_id, cause_chain, hops)
+			 VALUES ($1, $2, $3, $4, NULLIF($5, ''), $6, $7, NULLIF($8, ''), $9, $10)`,
+			c.TenantID, ids.New("obx"), eventID, kind, ch.ItemID, userID, c.UserID, c.GrantID, causeChain(c), max(hops, 0))
+		if err != nil {
+			return fmt.Errorf("write outbox: %w", err)
 		}
 	}
 	return nil
@@ -142,12 +136,6 @@ var AgentEvents = map[string]string{
 	"question.readdressed": "work.asked",
 	"question.answered":    "work.answered",
 }
-
-// OldAgentEvents are kinds also sent under their old name for one release, so
-// intake automations made before rename-list-to-work-group keep firing. An
-// automation subscribes to one name or the other, never both. Removed by
-// remove-list-aliases.
-var OldAgentEvents = map[string]string{"work_group.item_added": "list.item_added"}
 
 // directEvents are the changes that wake only one agent account, named by
 // this key of their detail, whatever its place on the item.

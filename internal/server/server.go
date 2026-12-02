@@ -64,8 +64,6 @@ var manifest = map[string]any{
 	// agent account, which an automation can fire on.
 	"trigger_events": []string{
 		"work.offered", "work.assigned", "work.accepted", "work.declined", "work.commented", "work_group.item_added",
-		// Until remove-list-aliases, for intakes made before the rename.
-		"list.item_added",
 		// A question to the agent, and the answer to one it asked: docs/questions.md.
 		"work.asked", "work.answered",
 	},
@@ -244,7 +242,7 @@ func (s *Server) Handler() http.Handler {
 		// Every method, so the handler answers 405 for the ones it doesn't take.
 		mux.Handle(docsmcp.Route, telemetry.Wrap("POST "+docsmcp.Route, s.Docs))
 	}
-	return logged(aliases(mux))
+	return logged(mux)
 }
 
 // guard admits a person's token only. The tenant comes from the token, and a
