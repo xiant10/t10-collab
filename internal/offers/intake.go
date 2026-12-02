@@ -114,3 +114,27 @@ func (s *Service) IntakeLists(ctx context.Context, c policy.Caller) ([]IntakeLis
 		return l, row.Scan(&l.ID, &l.Name, &l.Archived)
 	})
 }
+
+// TakesFrom checks that an agent account takes work from the caller, as a send
+// to it would be checked: its reporting line always may, anyone else only by
+// its intake. A person always takes questions. The org reads are fresh.
+func (s *Service) TakesFrom(ctx context.Context, c policy.Caller, to people.Member) error {
+	if !to.Agent() && !people.IsAgentID(to.UserID) {
+		return nil
+	}
+	reports, err := s.org.Reports(ctx, c.TenantID, c.UserID)
+	if err != nil {
+		return err
+	}
+	if slices.Contains(reports, to.UserID) {
+		return nil
+	}
+	sender, err := s.org.Member(ctx, c.TenantID, c.UserID)
+	if errors.Is(err, people.ErrNotFound) || (err == nil && !sender.Active()) {
+		return policy.ErrForbidden
+	}
+	if err != nil {
+		return err
+	}
+	return s.accepts(ctx, c, sender, to.UserID)
+}

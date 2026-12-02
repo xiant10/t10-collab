@@ -16,6 +16,7 @@ import (
 
 	"t10-collab/internal/activity"
 	"t10-collab/internal/policy"
+	"t10-collab/internal/types"
 )
 
 const (
@@ -35,6 +36,9 @@ var (
 	// ErrHolderNotAccepting means an agent on a stage doesn't take work from the
 	// list's members, so the route would reach it past its admin.
 	ErrHolderNotAccepting = errors.New("an agent on a stage doesn't take work from this list's members")
+	// ErrBadOutputs means a stage's outputs aren't valid: more than 12 fields, a
+	// kind it doesn't know, or a required key it doesn't declare.
+	ErrBadOutputs = errors.New("a stage's outputs aren't valid")
 )
 
 // Stage is one step of a workflow.
@@ -58,6 +62,9 @@ type Stage struct {
 	// SkipWhen says when the holder before may pass the item over this stage,
 	// such as "only docs changed". Empty when it can't be skipped.
 	SkipWhen string `json:"skip_when,omitempty"`
+	// Outputs are the fields a pass of this stage fills, such as the pull
+	// request a build opened. A stage saved without them owes none.
+	Outputs *types.Outputs `json:"outputs,omitempty"`
 }
 
 // fill sets Holders and Holder from each other, for a stage saved with only
@@ -139,6 +146,14 @@ func (in *WorkflowInput) clean(caller string) error {
 		// The first stage is where items start, so nothing passes over it.
 		if i == 0 && st.SkipWhen != "" {
 			return ErrInvalid
+		}
+		if st.Outputs.Empty() && st.Outputs != nil && len(st.Outputs.Required) == 0 {
+			st.Outputs = nil
+		}
+		if st.Outputs != nil {
+			if err := st.Outputs.Validate(); err != nil {
+				return ErrBadOutputs
+			}
 		}
 		if st.ID == "" {
 			st.ID = ids.New("stg")

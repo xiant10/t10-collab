@@ -505,3 +505,17 @@ func TestAMemberCanLeaveAList(t *testing.T) {
 	// The last owner still can't leave.
 	h.wantError("ada", "DELETE", "/v1/lists/"+list+"/members/ada", nil, http.StatusConflict, "last_list_owner")
 }
+
+// A list made with a client_ref is made once, for its creator.
+func TestAListsClientRefMakesARetrySafe(t *testing.T) {
+	h := newHarness(t)
+	first := h.want("carol", "POST", "/v1/lists", map[string]any{"name": "Payments", "client_ref": "team-1"}, http.StatusCreated)["id"]
+	again := h.want("carol", "POST", "/v1/lists", map[string]any{"name": "Payments", "client_ref": "team-1"}, http.StatusCreated)["id"]
+	other := h.want("dan", "POST", "/v1/lists", map[string]any{"name": "Payments", "client_ref": "team-1"}, http.StatusCreated)["id"]
+	if first != again || first == other {
+		t.Errorf("lists %v %v %v", first, again, other)
+	}
+	if n := len(h.want("carol", "GET", "/v1/lists", nil, http.StatusOK)["lists"].([]any)); n != 1 {
+		t.Errorf("carol is on %d lists", n)
+	}
+}

@@ -20,7 +20,9 @@ import (
 	"github.com/xiant10/t10-modkit/people"
 
 	"t10-collab/internal/activity"
+	"t10-collab/internal/db"
 	"t10-collab/internal/policy"
+	"t10-collab/internal/questions"
 )
 
 // Roles and sources of a list member.
@@ -73,6 +75,8 @@ type List struct {
 	Members []Member `json:"members,omitempty"`
 	// Workflow is filled on a single read, when the list has one.
 	Workflow *Workflow `json:"workflow,omitempty"`
+	// Charter is filled on a single read, when the list's owners wrote one.
+	Charter *Charter `json:"charter,omitempty"`
 	// Counts is filled on the caller's page of lists.
 	Counts *Counts `json:"counts,omitempty"`
 	// HasWorkflow is filled on the caller's page of lists.
@@ -103,16 +107,34 @@ func cleanName(name string) (string, error) {
 	return name, nil
 }
 
-// Create adds a list owned by the caller.
-func (s *Service) Create(ctx context.Context, c policy.Caller, name string) (List, error) {
+// maxClientRef bounds a list's client_ref.
+const maxClientRef = 100
+
+// Create adds a list owned by the caller. A clientRef makes a retry return the
+// list the first call made, while the caller is still on it.
+func (s *Service) Create(ctx context.Context, c policy.Caller, name, clientRef string) (List, error) {
 	name, err := cleanName(name)
 	if err != nil {
 		return List{}, err
 	}
+	if len(clientRef) > maxClientRef {
+		return List{}, ErrInvalid
+	}
+	if clientRef != "" {
+		var id string
+		err := s.pool.QueryRow(ctx, "SELECT id FROM collab.lists WHERE tenant_id = $1 AND created_by = $2 AND client_ref = $3",
+			c.TenantID, c.UserID, clientRef).Scan(&id)
+		if err == nil {
+			return s.Read(ctx, c, id)
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return List{}, fmt.Errorf("read list by client_ref: %w", err)
+		}
+	}
 	l := List{ID: ids.New("lst"), Name: name}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		err := tx.QueryRow(ctx, "INSERT INTO collab.lists (tenant_id, id, name) VALUES ($1, $2, $3) RETURNING created_at",
-			c.TenantID, l.ID, name).Scan(&l.CreatedAt)
+		err := tx.QueryRow(ctx, "INSERT INTO collab.lists (tenant_id, id, name, created_by, client_ref) VALUES ($1, $2, $3, $4, NULLIF($5, '')) RETURNING created_at",
+			c.TenantID, l.ID, name, c.UserID, clientRef).Scan(&l.CreatedAt)
 		if err != nil {
 			return fmt.Errorf("insert list: %w", err)
 		}
@@ -123,6 +145,10 @@ func (s *Service) Create(ctx context.Context, c policy.Caller, name string) (Lis
 		}
 		return activity.Record(ctx, tx, c, activity.Change{Kind: "list.created", Detail: map[string]any{"list_id": l.ID}})
 	})
+	if db.IsUniqueViolation(err, "lists_client_ref") {
+		// Another call with the same ref made it first.
+		return s.Create(ctx, c, name, clientRef)
+	}
 	if err != nil {
 		return List{}, err
 	}
@@ -230,6 +256,9 @@ func read(ctx context.Context, q interface {
 		return List{}, fmt.Errorf("read list members: %w", err)
 	}
 	if l.Workflow, err = ReadWorkflow(ctx, q, tenantID, id); err != nil {
+		return List{}, err
+	}
+	if l.Charter, err = ReadCharter(ctx, q, tenantID, id); err != nil {
 		return List{}, err
 	}
 	return l, nil
@@ -595,6 +624,11 @@ func (s *Service) RemoveMember(ctx context.Context, c policy.Caller, id, userID 
 		}); err != nil {
 			return err
 		}
-		return KeepWorkflow(ctx, tx, c, id)
+		if err := KeepWorkflow(ctx, tx, c, id); err != nil {
+			return err
+		}
+		// A question to someone who could read the item only through the list
+		// goes to the lead now, not after the wait.
+		return questions.ReaddressLost(ctx, tx, c, id)
 	})
 }

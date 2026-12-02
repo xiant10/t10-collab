@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -15,6 +16,7 @@ import (
 	"t10-collab/internal/activity"
 	"t10-collab/internal/lists"
 	"t10-collab/internal/policy"
+	"t10-collab/internal/types"
 	"t10-collab/internal/workitems"
 )
 
@@ -23,6 +25,30 @@ const (
 	ResultPass    = "pass"
 	ResultChanges = "changes"
 )
+
+// Results a hand-off records besides pass and changes: a list owner's move,
+// a start at a stage, and a move to the lead, past the rounds or with no
+// holder left.
+const (
+	ResultMoved   = "moved"
+	ResultStarted = "started"
+	ResultLead    = "lead"
+)
+
+// OutputError means a pass's output doesn't do for its stage. Fields names
+// each field that doesn't, with why: missing, invalid or unknown. The keys
+// are the stage's own field keys, never a value anyone wrote.
+type OutputError struct {
+	Fields map[string]string
+}
+
+func (e *OutputError) Error() string {
+	parts := make([]string, 0, len(e.Fields))
+	for _, key := range slices.Sorted(maps.Keys(e.Fields)) {
+		parts = append(parts, key+" is "+e.Fields[key])
+	}
+	return "the output doesn't do for this stage: " + strings.Join(parts, ", ")
+}
 
 var (
 	// ErrNotOnWorkflow means the item isn't at a stage of its list's workflow.
@@ -125,8 +151,9 @@ func place(wf *lists.Workflow, item workitems.Item) *Place {
 // stage's holder, or marks it done after the last; changes sends it back, with
 // the note saying what to fix, or to the lead past the workflow's rounds. A
 // pass with to goes to that later stage instead, over stages that may be
-// skipped, with the note saying why.
-func (s *Service) Advance(ctx context.Context, c policy.Caller, itemID, result, note, to string) (workitems.Item, error) {
+// skipped, with the note saying why. A pass gives output, the fields the
+// stage owes; changes needs none.
+func (s *Service) Advance(ctx context.Context, c policy.Caller, itemID, result, note, to string, output map[string]any) (workitems.Item, error) {
 	note = strings.TrimSpace(note)
 	if utf8.RuneCountInString(note) > maxNote || (result != ResultPass && result != ResultChanges) ||
 		(result == ResultChanges && note == "") || (to != "" && (result != ResultPass || note == "")) {
@@ -146,7 +173,18 @@ func (s *Service) Advance(ctx context.Context, c policy.Caller, itemID, result, 
 	if p == nil || p.Stage == nil {
 		return workitems.Item{}, ErrNotOnWorkflow
 	}
-	m := move{from: p.Stage.ID, result: result, note: note, rounds: item.Rounds}
+	clean, problems := p.Stage.Outputs.Check(output)
+	if result == ResultChanges {
+		for key, why := range problems {
+			if why == "missing" {
+				delete(problems, key)
+			}
+		}
+	}
+	if len(problems) > 0 {
+		return workitems.Item{}, &OutputError{Fields: problems}
+	}
+	m := move{from: p.Stage.ID, result: result, note: note, rounds: item.Rounds, output: clean, outputs: p.Stage.Outputs}
 	switch {
 	case to != "" && (p.Pass.Done || to != p.Pass.Stage):
 		i := slices.IndexFunc(p.Skip, func(st Step) bool { return st.Stage == to })
@@ -212,7 +250,11 @@ func (s *Service) PutAtStage(ctx context.Context, c policy.Caller, itemID, stage
 	if !ok {
 		return workitems.Item{}, ErrInvalid
 	}
-	return s.moveItem(ctx, c, item, wf, move{from: item.Stage, note: note, step: stepTo(st)})
+	result := ResultMoved
+	if item.Stage == "" {
+		result = ResultStarted
+	}
+	return s.moveItem(ctx, c, item, wf, move{from: item.Stage, note: note, step: stepTo(st), kept: result})
 }
 
 // StartNew starts a new item at the first stage when its list's workflow
@@ -236,7 +278,7 @@ func (s *Service) StartJoined(ctx context.Context, c policy.Caller, item workite
 	if err != nil || wf == nil || !wf.AutoStart {
 		return item, err
 	}
-	return s.moveItem(ctx, c, item, wf, move{step: stepTo(wf.Stages[0]), reason: "auto_start"})
+	return s.moveItem(ctx, c, item, wf, move{step: stepTo(wf.Stages[0]), reason: "auto_start", kept: ResultStarted})
 }
 
 // move is one move of an item along its workflow.
@@ -246,6 +288,25 @@ type move struct {
 	rounds             int
 	// reason says why a move no holder asked for happened.
 	reason string
+	// kept is the hand-off's result for a move that isn't a holder's pass or
+	// changes: moved or started.
+	kept string
+	// output is what a pass handed on, checked against outputs, the stage's.
+	output  map[string]any
+	outputs *types.Outputs
+}
+
+// handoffResult is the result a hand-off records for a move.
+func (m move) handoffResult() string {
+	switch {
+	case m.step.Reason != "":
+		return ResultLead
+	case m.result != "":
+		return m.result
+	case m.kept != "":
+		return m.kept
+	}
+	return ResultMoved
 }
 
 // moveItem makes a move. The holders' org reads run before the transaction;
@@ -308,6 +369,14 @@ func (s *Service) moveItem(ctx context.Context, c policy.Caller, item workitems.
 		if m.step.Reason != "" {
 			detail["reason"] = m.step.Reason
 		}
+		if err := linkOutputs(ctx, tx, c, item.ID, m.outputs, m.output); err != nil {
+			return err
+		}
+		handoff, err := recordHandoff(ctx, tx, c, item, wf, m)
+		if err != nil {
+			return err
+		}
+		detail["handoff_id"] = handoff
 		status := locked.Status
 		if m.step.Done {
 			status = workitems.StatusDone
@@ -425,4 +494,49 @@ func handTo(ctx context.Context, tx pgx.Tx, c policy.Caller, item workitems.Item
 		return "", fmt.Errorf("promote holder: %w", err)
 	}
 	return offer, nil
+}
+
+// recordHandoff keeps a move as a hand-off, in the move's transaction, and
+// returns its ID.
+func recordHandoff(ctx context.Context, tx pgx.Tx, c policy.Caller, item workitems.Item, wf *lists.Workflow, m move) (string, error) {
+	id := ids.New("hof")
+	output := m.output
+	if output == nil {
+		output = map[string]any{}
+	}
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO collab.handoffs (tenant_id, id, item_id, list_id, workflow_version, from_stage, to_stage, result, round,
+		   by_user_id, to_user_id, note, output)
+		 VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), NULLIF($7, ''), $8, $9, $10, NULLIF($11, ''), $12, $13)`,
+		c.TenantID, id, item.ID, item.ListID, wf.Version, m.from, m.step.Stage, m.handoffResult(), m.rounds,
+		c.UserID, m.step.To, m.note, output); err != nil {
+		return "", fmt.Errorf("record hand-off: %w", err)
+	}
+	return id, nil
+}
+
+// linkOutputs adds each link a pass handed on to the item's links, once, so
+// the task's links show the pull request without a second call.
+func linkOutputs(ctx context.Context, tx pgx.Tx, c policy.Caller, itemID string, outputs *types.Outputs, output map[string]any) error {
+	if outputs == nil {
+		return nil
+	}
+	for _, key := range outputs.Order {
+		if outputs.Properties[key].Type != types.KindLink {
+			continue
+		}
+		link, ok := output[key].(map[string]any)
+		if !ok {
+			continue
+		}
+		u, _ := link["url"].(string)
+		title, _ := link["title"].(string)
+		if title == "" {
+			title = outputs.Properties[key].Title
+		}
+		if err := workitems.AddLinkIn(ctx, tx, c, itemID, workitems.NewLink{URL: u, Title: title}); err != nil {
+			return err
+		}
+	}
+	return nil
 }

@@ -70,7 +70,13 @@ func Record(ctx context.Context, tx pgx.Tx, c policy.Caller, ch Change) error {
 		if !ok || !people.IsAgentID(userID) {
 			continue
 		}
-		if ch.ItemID != "" && !mentioned(ch.Detail, userID) {
+		// A question's event wakes only the one it's for, holding the item or
+		// not: the one asked, or the asker when it's answered.
+		key, direct := directEvents[ch.Kind]
+		if direct && ch.Detail[key] != userID {
+			continue
+		}
+		if ch.ItemID != "" && !direct && !mentioned(ch.Detail, userID) {
 			handed, err := handedOn(ctx, tx, c.TenantID, ch.ItemID, userID)
 			if err != nil {
 				return err
@@ -111,6 +117,18 @@ var AgentEvents = map[string]string{
 	"comment.added":   "work.commented",
 	"item.created":    "list.item_added",
 	"workflow.moved":  "work.assigned",
+	// Questions: see docs/questions.md.
+	"question.asked":       "work.asked",
+	"question.readdressed": "work.asked",
+	"question.answered":    "work.answered",
+}
+
+// directEvents are the changes that wake only one agent account, named by
+// this key of their detail, whatever its place on the item.
+var directEvents = map[string]string{
+	"question.asked":       "to",
+	"question.readdressed": "to",
+	"question.answered":    "asker",
 }
 
 // mentioned says whether a comment's detail mentions userID.
@@ -150,7 +168,8 @@ func handedOn(ctx context.Context, tx pgx.Tx, tenantID, itemID, userID string) (
 // that route is a person's, and its rounds bound its loops. Comments count
 // once per run, by the grant they were made with, so an agent that writes
 // several in one run takes one hop. The sweep is nobody, so it neither counts
-// nor resets.
+// nor resets. Questions and answers neither count nor reset: they don't pass
+// the item on, and each asker has its own limit (docs/questions.md).
 func AgentHops(ctx context.Context, q interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }, tenantID, itemID string) (sends, comments int, err error) {
@@ -162,7 +181,8 @@ func AgentHops(ctx context.Context, q interface {
 		   AND e.actor_user_id LIKE 'acc\_%'
 		   AND e.seq > COALESCE((SELECT max(p.seq) FROM collab.events p
 		                         WHERE p.tenant_id = $1 AND p.item_id = $2
-		                           AND ((p.actor_user_id NOT LIKE 'acc\_%' AND p.actor_user_id <> $3) OR p.kind = 'workflow.moved')), 0)`,
+		                           AND ((p.actor_user_id NOT LIKE 'acc\_%' AND p.actor_user_id <> $3 AND p.kind NOT LIKE 'question.%')
+		                                OR p.kind = 'workflow.moved')), 0)`,
 		tenantID, itemID, policy.System).Scan(&sends, &comments)
 	if err != nil {
 		return 0, 0, fmt.Errorf("count agent hops: %w", err)

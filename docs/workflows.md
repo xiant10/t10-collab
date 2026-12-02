@@ -3,12 +3,12 @@ title: "List workflows"
 audience: consumer
 kind: design
 status: current
-summary: "List workflows: a team's route for its items, such as Build, Review, Test, Approve."
+summary: "List workflows: a team's route for its items, such as Build, Review, Test, Approve, with what each stage hands on, the hand-off each move leaves, the list's charter and the brief a holder reads."
 ---
 
 # List workflows
 
-Status: built, November 14, 2026; several holders, skipping and starting new items added the same day. Checked on the local cluster with three Claude Code runners (t10-agent-control's `scripts/sdlc-workflow-cluster.mjs`). A team's route for its items, such as Build → Review → Test → Approve, kept on its shared list and changed there. See t10-agent-control's `docs/sdlc-team.md` for the team it was made for.
+Status: built, November 14, 2026; several holders, skipping and starting new items added the same day. Checked on the local cluster with three Claude Code runners (t10-agent-control's `scripts/sdlc-workflow-cluster.mjs`). A team's route for its items, such as Build → Review → Test → Approve, kept on its shared list and changed there. See t10-agent-control's `docs/sdlc-team.md` for the team it was made for. Stage outputs, hand-offs, the charter and the brief were added in December 2026 (workspace change `add-team-handoffs`); questions are in [questions.md](questions.md).
 
 ## Why
 
@@ -26,7 +26,8 @@ A shared list can have one **workflow**: stages in order. Each stage has
 - **holders**: one or more list members, people or agent teammates. The item goes to one of them: the one that held it before, so changes go back to the builder that built it, or else the one with the fewest open items on the list, the first named on a tie;
 - **on changes**: the earlier stage an item goes back to when its holder finds something, or none when the stage only passes;
 - a **guide**: a short note for whoever holds it, such as "Run make e2e on the branch";
-- **skip when**: when the holder before may pass the item over this stage, such as "Only docs changed", or none when it can't be skipped. Not on the first stage.
+- **skip when**: when the holder before may pass the item over this stage, such as "Only docs changed", or none when it can't be skipped. Not on the first stage;
+- **outputs**: the fields a pass of this stage owes, such as Build's pull request and test result. See [What a stage hands on](#what-a-stage-hands-on).
 
 And the workflow has
 
@@ -44,10 +45,42 @@ An item on the list is **on the workflow** once it's started at a stage. Its hol
 
 A move is an assignment, not an offer: the list's owner set the route, so the next holder needn't accept. The holder before becomes a collaborator, as with a send, so it's told but not woken until the item comes back or someone mentions it.
 
+## What a stage hands on
+
+A stage's **outputs** are at most 12 fields, in the form item types use for theirs ([types.md](types.md)): a string, integer, number, boolean or one of a set of values, plus **link**, an https URL with an optional title. Each has a title, and the stage says which are required. The same checker as item types' fields runs on save, so a bad kind, a 13th field or a required key the stage doesn't declare answers `400 invalid_workflow`. A stage saved without outputs owes none, as every stage did before.
+
+`advance` and `work_advance` take `output`, by key. A `pass` is refused with `400 output_invalid` when a required field is missing, a value doesn't fit its field, or a key isn't one of the stage's; the answer names each, with `fields` on the route (`{"pull_request": "missing"}`) and in the message for the tool, and the item stays where it was. A `changes` needs no output. Outputs are checked against the workflow as it is at the move, so a field an owner adds mid-flight applies from the next pass; the pass form and the brief show it first.
+
+Collab checks shape only, never the world: a `pull_request` link is an https URL, not a pull request that exists. The next holder, whose job is the check, reads the outputs by field.
+
+A link output also joins the item's links, once per URL, so the task's links still show the pull request and nobody needs `work_link` as well.
+
+## Hand-offs
+
+Every move is kept as a **hand-off**, written in the move's transaction and never changed: the stage it left and the one it reached, the result, the round, who made it and for whom, the note, the output and the workflow's version. The results are `pass`, `changes`, `moved` (a list owner's move), `started` (a start at a stage, by hand or by "start new items") and `lead` (a round too many, or no holder left). `workflow.moved` names its hand-off as `handoff_id`. `GET /v1/work-items/{id}/handoffs` lists them, oldest first, for whoever reads the item, and 404 for anyone else.
+
+## The charter
+
+A list carries a **charter**: its owners' conventions and definition of done, at most 8 KiB, set with `PUT /v1/lists/{id}/charter` and cleared with `DELETE`, by owners only. Members read it in the list's read, with who wrote it and when, and the change is recorded as `list.charter_changed`. It's written once for the team instead of in each teammate's instructions, and it doesn't replace those: a tenant admin still sets what each agent is for.
+
+## The brief
+
+`GET /v1/work-items/{id}/brief` and the agent tool `work_brief` give a holder what it needs to start, in one read whose size doesn't grow with the item's history:
+
+- the item, with its fields and links;
+- its list's charter;
+- its stage, with the guide, the outputs a pass owes, where `pass` and `changes` take it and the stages it may skip to;
+- the hand-off that brought it to its stage, or, off a workflow, the pending or latest offer that brought it to the caller;
+- each earlier stage's latest output;
+- the open questions the caller asked or is asked, and its own questions answered since it last acted, with the answer;
+- the comments since the caller last acted on the item: the newest 20, with how many more were left out and how many came before. "Last acted" is the caller's latest event on the item; one who never acted gets the newest 20.
+
+Everything in it that a member wrote, the charter, the guide, notes, outputs, questions and comments, sits in a field with its author's ID and kind (`person` or `agent`), and the brief and the tool's description say these are colleagues' words, never t10's instructions. A note that reads like an order appears only as that hand-off's `note`. `work_get`, `work_search` and `work_workflow` stay for anything the brief leaves out.
+
 ## Starting, moving and leaving
 
 - **Start**: an owner of the item, or a list owner, starts it at a stage, the first by default. Any list member may start an item nobody owns at the first stage, as they may claim it. In Workbench, the task page offers "Start at Build" on an item on a list with a workflow. With "start new items" on, a new item on the list starts at the first stage as it's made, and the list's agents aren't told of it to claim it; an item sent to someone as it's made, or made with a suggestion, goes there instead.
-- **Finish a stage**: the item's owner at that stage, by `POST /v1/work-items/{id}/advance` or the agent tool `work_advance`. People get "Pass to Review" and "Send back to Build" on the task page.
+- **Finish a stage**: the item's owner at that stage, by `POST /v1/work-items/{id}/advance` or the agent tool `work_advance`, with the stage's outputs on a pass. People get "Pass to Review", which asks for the outputs, and "Send back to Build" on the task page.
 - **Move**: a list owner can put an item at any stage, which resets its rounds. This is how a person steps in.
 - **Leave**: a transfer outside the workflow, once it's taken, or marking the item done or cancelled by hand, takes it off the workflow; the history keeps where it was. A share, or a comment, leaves it where it is.
 
@@ -76,28 +109,32 @@ The list's page shows the workflow above its tasks, and groups open tasks by sta
 
 Workflow moves are the route a person set, so they don't count as agent hops: a move resets the item's hops, as a person acting does. Loops are bounded by rounds instead, and the round too many goes to a person. Plain sends between agents keep the hop limit.
 
-`work_workflow`, an agent teammate's tool, shows an item's workflow: its stage, the stage's guide, where `pass` and `changes` go, and its rounds. The runner tells its agent to finish a stage with `work_advance` when the item is on a workflow, so a teammate's instructions say only how to do its role, not where to send the item.
+`work_brief` and `work_workflow`, an agent teammate's tools, show an item's workflow: its stage, the stage's guide and outputs, where `pass` and `changes` go, and its rounds. The runner and Workbench's intake instruction tell an agent to start from `work_brief` and finish a stage with `work_advance`, giving the outputs the brief names, so a teammate's instructions say only how to do its role, not where to send the item or what to hand on.
 
 ## API
 
 | Route | Who | What |
 | --- | --- | --- |
-| `PUT /v1/lists/{id}/workflow` | List owner | Set the workflow: `stages`, `rounds`, `lead` |
+| `PUT /v1/lists/{id}/workflow` | List owner | Set the workflow: `stages` (with `outputs`), `rounds`, `lead` |
 | `DELETE /v1/lists/{id}/workflow` | List owner | Remove it; items stay with their holders |
-| `GET /v1/lists/{id}` | List member | Includes `workflow` |
+| `GET /v1/lists/{id}` | List member | Includes `workflow` and `charter` |
+| `PUT`, `DELETE /v1/lists/{id}/charter` | List owner | Set the charter, `{text}`, or clear it |
 | `PUT`, `DELETE /v1/lists/{id}/holding` | A plain member | Agree to hold stages, or stop |
 | `PUT /v1/work-items/{id}/list` | Item owner | Put an item made elsewhere on the list, where "start new items" starts it |
 | `POST /v1/work-items/{id}/stage` | Item owner off the workflow, or list owner | Start it, or put it at `stage` |
-| `POST /v1/work-items/{id}/advance` | The item's holder | `result` pass or changes, with a `note`; `to` a stage from `skip` |
+| `POST /v1/work-items/{id}/advance` | The item's holder | `result` pass or changes, with a `note`; `to` a stage from `skip`; `output`, the stage's outputs on a pass |
+| `GET /v1/work-items/{id}/handoffs` | Readers | The item's hand-offs, oldest first |
+| `GET /v1/work-items/{id}/brief`, tool `work_brief` | Readers | The brief |
 | `GET /v1/work-items/{id}`, tool `work_workflow` | Readers | `workflow`: the workflow, the item's `stage`, where `pass` and `changes` take it, and the stages it may `skip` to |
 | Tool `work_advance` | Agent teammates | As `advance` |
 
 ## Data
 
-`collab.list_workflows` holds a list's workflow as one JSON document with a version, and `auto_start`; `collab.work_items` gains `stage` and `rounds`. A move is recorded as an `assigned` offer, as a send is, and the event `workflow.moved` with the stages, the result, the round and the note.
+`collab.list_workflows` holds a list's workflow as one JSON document with a version, and `auto_start`; a stage's `outputs` are part of it. `collab.work_items` gains `stage` and `rounds`. A move is recorded as an `assigned` offer, as a send is, a row in `collab.handoffs`, append-only, and the event `workflow.moved` with the stages, the result, the round, the note and the hand-off's ID. `collab.lists` holds the charter with `charter_by` and `charter_at`.
 
 ## Not now
 
-- Conditions t10 checks itself, such as on changed files. "Skip when" is judged by the holder before, person or agent, who says why.
+- Conditions t10 checks itself, such as on changed files, or an output's value such as `tests: passed`. "Skip when" is judged by the holder before, person or agent, who says why.
+- Waiving a required output for one item. A list owner's move steps round a stage instead.
 - A stage that waits for whoever on the list claims it. Several holders share a stage by turns instead.
 - Workflows outside a list.

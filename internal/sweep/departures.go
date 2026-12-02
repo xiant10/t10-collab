@@ -13,6 +13,7 @@ import (
 	"t10-collab/internal/lists"
 	"t10-collab/internal/offers"
 	"t10-collab/internal/policy"
+	"t10-collab/internal/questions"
 	"t10-collab/internal/types"
 	"t10-collab/internal/workitems"
 )
@@ -101,7 +102,47 @@ func (s *Sweeper) tenant(ctx context.Context, tenantID string) error {
 			slog.Warn("sweep skipped an item", "item", id, "error", err)
 		}
 	}
-	return s.settleLists(ctx, c, gone, away)
+	return errors.Join(s.settleLists(ctx, c, gone, away), s.settleQuestions(ctx, c, r))
+}
+
+// settleQuestions re-addresses, once, each open question past its wait or
+// whose recipient has left, is suspended or can no longer read the item: to
+// the workflow's lead when the item is at a stage, or else to the asker's
+// nearest active manager. With nobody to go to, it stays open.
+func (s *Sweeper) settleQuestions(ctx context.Context, c policy.Caller, r roster) error {
+	stuck, err := questions.ListStuck(ctx, s.pool, c.TenantID)
+	if err != nil {
+		return err
+	}
+	for _, st := range stuck {
+		gone := st.CantRead || r.is(st.To, people.Member.Departed) || r.is(st.To, people.Member.Suspended)
+		if !st.Overdue && !gone {
+			continue
+		}
+		to := ""
+		if st.Lead != "" && st.Lead != st.To && st.Lead != st.Asker && r.is(st.Lead, people.Member.Active) {
+			to = st.Lead
+		} else if m := questions.NearestManager(r, st.Asker); m != st.To {
+			to = m
+		}
+		if to == "" {
+			continue
+		}
+		reason := questions.ReasonUnanswered
+		if gone {
+			reason = questions.ReasonGone
+		}
+		err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+			if _, err := workitems.LockRow(ctx, tx, c.TenantID, st.ItemID); err != nil {
+				return err
+			}
+			return questions.Readdress(ctx, tx, c, st.ID, to, reason)
+		})
+		if err != nil {
+			slog.Warn("sweep skipped a question", "question", st.ID, "error", err)
+		}
+	}
+	return nil
 }
 
 // settle decides what one item needs, from its owners and offers as they stand

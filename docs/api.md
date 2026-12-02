@@ -39,7 +39,7 @@ Users see these as "tasks".
 | Method and path | Does |
 | --- | --- |
 | `POST /v1/work-items` | Create an item owned by the caller. With `send`, also send it. With `list_id`, put it on a list the caller is on, and with `unowned: true` leave it there for any member to claim. `type`, `fields` and `subject_ref` make it a module's [typed item](types.md) |
-| `GET /v1/work-items` | Items the caller can see. Filters: `view` (`owned`, `sent`, `collaborating`, `list` with `list`, `reports`, `claimable`), `status` (`todo`, `doing`, `done`, `cancelled`, or `open` for the first two), `q` (title contains), `due_from`, `due_before`, `type`, `module`, `subject` |
+| `GET /v1/work-items` | Items the caller can see. Filters: `view` (`owned`, `sent`, `collaborating`, `list` with `list`, `reports`, `claimable`, `asked`: items with a question open to the caller), `status` (`todo`, `doing`, `done`, `cancelled`, or `open` for the first two), `q` (title contains), `due_from`, `due_before`, `type`, `module`, `subject` |
 | `GET /v1/work-items/{id}` | One item, plus `can` (what the caller may do), `moves` (a typed item's transitions the caller may take now), `pending_offers`, `working` (agents expected to act on it now), `mention` (the latest comment that named the caller) and, on a list with a workflow, `workflow` |
 | `PATCH /v1/work-items/{id}` | Change `title`, `description`, `priority`, `status`, `due_at` (null clears it) or `fields` (merged; null clears a key). Needs `version` |
 | `GET /v1/types` | The [item types](types.md) in the caller's tenant, `collab.task` first, so a client can draw any item's fields |
@@ -101,19 +101,33 @@ A list may carry a workflow: stages, each with holders, that items move through.
 
 | Method and path | Does |
 | --- | --- |
-| `PUT /v1/lists/{id}/workflow` | Set it, as a list owner: `{stages, rounds?, lead?, auto_start?}`. A stage is `{id?, name, holders, skip_when?, on_changes?, guide?}` |
+| `PUT /v1/lists/{id}/workflow` | Set it, as a list owner: `{stages, rounds?, lead?, auto_start?}`. A stage is `{id?, name, holders, skip_when?, on_changes?, guide?, outputs?}`, and `outputs` is `{properties, order?, required?}` in the form item types' fields take, plus the kind `link`, at most 12. Bad outputs answer `400 invalid_workflow` |
 | `DELETE /v1/lists/{id}/workflow` | Remove it. Items stay with their holders |
 | `POST /v1/work-items/{id}/stage` | Start an item on the workflow, or, as a list owner, put it at `stage`. Its rounds start over |
-| `POST /v1/work-items/{id}/advance` | Finish the caller's stage: `{result: "pass" or "changes", note?, to?}`. `changes` needs a `note`, and `to` passes over stages that may be skipped |
+| `POST /v1/work-items/{id}/advance` | Finish the caller's stage: `{result: "pass" or "changes", note?, to?, output?}`. `changes` needs a `note`, and `to` passes over stages that may be skipped. A `pass` gives the stage's outputs by key, and one that doesn't do answers `400 output_invalid` with `fields`, each key as `missing`, `invalid` or `unknown`. A link output joins the item's links |
+| `GET /v1/work-items/{id}/handoffs` | The item's hand-offs, oldest first: each move with its stages, result, round, who, note and output |
+| `GET /v1/work-items/{id}/brief` | What a holder reads to start, in one bounded read. See [workflows.md](workflows.md#the-brief) |
+| `PUT`, `DELETE /v1/lists/{id}/charter` | Set the list's charter, `{text}` of at most 8 KiB, or clear it, as a list owner |
 | `PUT`, `DELETE /v1/lists/{id}/holding` | A plain list member agrees to hold stages, or stops |
+
+## Questions
+
+An owner of an item asks a member who can read it, keeping the item. [`questions.md`](questions.md) has the rules.
+
+| Method and path | Does |
+| --- | --- |
+| `POST /v1/work-items/{id}/questions` | Ask, as an owner: `{to, question}`. One open question per asker per item (`409 question_open`), 5 between two moves (`429 question_limit`); an agent asked must take work from the asker (`403 not_accepting`) |
+| `GET /v1/work-items/{id}/questions` | All the item's questions, with answers. Its open ones are also `questions` on the item's read |
+| `POST /v1/questions/{id}/answer` | Answer, as the one asked: `{answer}`. A question no longer open answers `409 not_open` |
+| `DELETE /v1/questions/{id}` | Withdraw an open question, as its asker |
 
 ## Lists
 
 | Method and path | Does |
 | --- | --- |
 | `GET /v1/lists` | The lists the caller is on, with `counts` and `has_workflow`. `archived=true` lists archived ones |
-| `POST /v1/lists` | Create one: `{name}`. The caller owns it |
-| `GET /v1/lists/{id}` | One list with its `members` and `workflow` |
+| `POST /v1/lists` | Create one: `{name, client_ref?}`. The caller owns it. A retry with the same `client_ref` returns the list the first call made |
+| `GET /v1/lists/{id}` | One list with its `members`, `workflow` and `charter` |
 | `PATCH /v1/lists/{id}` | `{name?, archived?, org_unit_id?}`. A unit link fills its members from that org unit, and `""` clears it |
 | `PUT /v1/lists/{id}/members/{user}` | Add a member, or change their `role` (`owner` or `member`) |
 | `DELETE /v1/lists/{id}/members/{user}` | Remove a member as a list owner, or leave as yourself. A member who comes from the unit link answers `409 managed_by_unit` |
@@ -136,7 +150,7 @@ These need a tenant admin, or a member holding `work:admin` from `auth-server`.
 
 | Method and path | Does |
 | --- | --- |
-| `PUT /v1/admin/settings` | `{manager_visibility}`: `none`, `direct_reports` or `all_reports`, which decides what a manager sees with `view=reports` |
+| `PUT /v1/admin/settings` | `{manager_visibility, question_wait_minutes?, agent_question_wait_minutes?}`. `manager_visibility` is `none`, `direct_reports` or `all_reports`, which decides what a manager sees with `view=reports`. The waits, 24 hours and 1 hour by default, are how long a question to a person or an agent waits before it goes to the lead or the asker's manager |
 | `GET`, `PUT /v1/admin/agents/{user}/intake` | Who may offer work to an agent account: `{everyone?, units?, lists?}`. With nothing set, only its reporting line can give it work |
 | `GET /v1/admin/intake-lists` | Every shared list by name, for picking intake lists |
 | `GET /v1/admin/departures` | Items nobody can act on, because owners left or were suspended |
@@ -184,13 +198,16 @@ A result's text is JSON inside one `<module_record>` tag, which marks it as data
 | `work_act` | `work:act`, and `work:apply` for a propose action | `action`, `object?`, `revision?`, `params`, `request_id` | Take an action with no draft: `work_item.create`, which the person can undo for a day, and, when the person let their assistant act without asking (`work:apply`), any action `work_describe` marks `agent_applies` |
 | `work_people` | `work:read` | `q?` or `ids?`, paging | Find colleagues, or name user IDs |
 | `work_history` | `work:read` | `id`, paging | History, oldest first |
+| `work_brief` | `work:read`, teammates only | `id` | What it needs to act on an item, in one read: start here |
 | `work_workflow` | `work:read`, teammates only | `id` | Where an item is on its workflow, and a typed item's `moves` and `version` |
 | `work_create` | `work:write`, teammates only | `title`, `description?`, `priority?`, `due_at?`, `list_id?`, `unowned?`, `type?`, `fields?`, `subject_ref?` | Create an item the teammate owns |
 | `work_update` | `work:write`, teammates only | `id`, `version`, and fields to change | Edit fields or status |
 | `work_comment` | `work:write`, teammates only | `id`, `body`, `mentions?` | Comment, telling people on the item |
 | `work_link` | `work:write`, teammates only | `id`, `url`, `title?`, `kind?` | Add a link |
 | `work_send` | `work:send`, teammates only | `id`, `to`, `note`, `mode?` | Send an item |
-| `work_advance` | `work:send`, teammates only | `id`, `result`, `note`, `to?` | Finish its workflow stage |
+| `work_advance` | `work:send`, teammates only | `id`, `result`, `note`, `to?`, `output?` | Finish its workflow stage, giving the outputs the brief names on a pass |
+| `work_ask` | `work:send`, teammates only | `id`, `to`, `question` | Ask a colleague about an item it owns, keeping the item |
+| `work_answer` | `work:write`, teammates only | `question_id`, `answer` | Answer a question it's asked |
 | `work_transition` | `work:write`, teammates only | `id`, `transition`, `note?`, `payload?`, `version?` | Take a typed item's transition |
 | `work_accept` | `work:send`, teammates only | `offer_id` | Accept an offer |
 | `work_decline` | `work:send`, teammates only | `offer_id`, `note` | Decline an offer |
@@ -215,11 +232,11 @@ For each change that concerns an agent account, collab posts an event to `t10-au
 
 | Field | Means |
 | --- | --- |
-| `kind` | `work.offered`, `work.assigned` (assignments, reassignments and workflow moves), `work.accepted`, `work.declined`, `work.commented` or `list.item_added` |
+| `kind` | `work.offered`, `work.assigned` (assignments, reassignments and workflow moves), `work.accepted`, `work.declined`, `work.commented`, `list.item_added`, `work.asked` (a question to it, or one re-addressed to it) or `work.answered` (the answer to its question) |
 | `for` | The agent account it concerns |
 | `actor` | Who made the change, a person or an agent |
 | `cause_grant`, `cause_chain` | When an agent made it: the grant of its tool call, and that grant's chain, root first |
-| `hops` | Agent sends, or agent comments if more, on the item since a person last acted |
+| `hops` | Agent sends, or agent comments if more, on the item since a person last acted. Questions and answers neither count nor reset them |
 
 The payload holds IDs only. A run reads the item through its own tools.
 
@@ -232,6 +249,8 @@ The payload holds IDs only. A run reads the item through its own tools.
 | `not_accepting` | 403 | That agent account doesn't take work from the caller |
 | `not_found` | 404 | Missing, or not visible to the caller |
 | `invalid_request` | 400 | A malformed body, a bad field, or a bad cursor |
+| `invalid_workflow` | 400 | A stage's outputs aren't valid |
+| `output_invalid` | 400 | A pass's output is missing a required field, has a value that doesn't fit, or a key the stage doesn't have; `fields` names each |
 | `invalid_recipient`, `invalid_unit`, `not_on_list`, `holder_not_accepting` | 422 | The named person, unit or holder can't be used here |
 | `version_conflict` | 409 | Someone changed the item since it was read |
 | `last_owner`, `last_list_owner` | 409 | The item or list would have no owner |
@@ -240,6 +259,7 @@ The payload holds IDs only. A run reads the item through its own tools.
 | `managed_by_unit` | 409 | The member comes from the list's unit link |
 | `offer_exists`, `offer_not_pending`, `client_ref_reused` | 409 | An offer is already pending, it's already answered, or the `client_ref` was used for something else |
 | `not_on_workflow`, `no_way_back`, `cant_skip` | 409 | Workflow moves that don't apply |
+| `question_open`, `not_open` | 409 | The asker already waits on an answer on this item; the question was answered, withdrawn or closed first |
 | `too_many_links` | 409 | The item has 20 links |
 | `not_for_type` | 409 | The item's type doesn't allow it, such as a list or collaborator on a `participants` item |
 | `unknown_type` | 422 | No such item type in this tenant |
@@ -248,5 +268,6 @@ The payload holds IDs only. A run reads the item through its own tools.
 | `invalid_type`, `type_version_stale`, `type_fixed`, `type_default_missing` | 400, 409 | On the type routes: a bad definition or tailoring, a version that isn't newer, a changed `visibility` or `departure`, or a tenant version with no default at its version |
 | `agent_loop` | 409 | Agents have passed it on too often, and the sending agent has no manager to send it to instead |
 | `rate_limited` | 429 | Too many sends this hour |
+| `question_limit` | 429 | 5 questions on this item since it last moved: send it to the lead or a manager instead |
 | `org_unavailable` | 503 | `auth-server` couldn't answer an org question |
 | `internal_error` | 500 | Something failed here |

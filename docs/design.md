@@ -186,12 +186,14 @@ Each tenant chooses whether managers can read their reports' items: `none` (the 
 
 An agent account is told apart by its `acc_` ID. Its **intake** (`collab.agent_intake`, set by a module admin with `PUT /v1/admin/agents/{user}/intake`, `{everyone, units, lists}`) says who may send it work; with none, only its reporting line can. Each send to it checks intake, and so does each workflow move.
 
-- **Agent-only tools.** `work_send`, `work_accept`, `work_decline`, `work_claim` and `work_advance` are refused unless the principal is an agent account, with a message to draft instead.
+- **Agent-only tools.** `work_brief`, `work_send`, `work_accept`, `work_decline`, `work_claim`, `work_advance`, `work_ask` and `work_answer`, among others, are refused unless the principal is an agent account, with a message to draft instead.
+- **Starting from the brief.** `work_brief` gives a holder the item, its list's charter, its stage with the guide and the outputs a pass owes, the hand-off that brought it, earlier stages' outputs, its open questions and the comments since it last acted, every member's words marked as theirs ([workflows.md](workflows.md#the-brief)).
+- **Questions, not mentions, to need an answer.** An owner asks with `work_ask` and keeps the item; the answer wakes it in the item's conversation. Questions have their own limits, don't count as hops, and one nobody answers goes to the lead or the asker's manager ([questions.md](questions.md)).
 - **No loops.** An agent account sends at most 60 an hour and never to itself. The third agent-to-agent send with no person acting goes to the sending account's manager instead (`reason: agent_loop`). Workflow moves don't count: their rounds limit sends a loop to the lead.
-- **Woken only when it's theirs.** Events about agent accounts (`work.offered`, `work.assigned`, `work.accepted`, `work.declined`, `work.commented`, `list.item_added`) leave from the outbox with the grant that caused them and a hop count, for `t10-automations` to fire on. An agent that has handed an item on is told of changes but not woken, unless a comment mentions it.
+- **Woken only when it's theirs.** Events about agent accounts (`work.offered`, `work.assigned`, `work.accepted`, `work.declined`, `work.commented`, `list.item_added`, `work.asked`, `work.answered`) leave from the outbox with the grant that caused them and a hop count, for `t10-automations` to fire on. An agent that has handed an item on is told of changes but not woken, unless a comment mentions it.
 - **Names, not IDs.** An `@usr_…` or `@acc_…` in a comment that names an active member is stored as `@` and their display name.
 
-**Where an item stands.** A single read says `pending_offers`, `working` (agent accounts expected to act that were told in the last 15 minutes and haven't), `mention` (the latest comment mentioning the caller), and with a workflow, its place on it.
+**Where an item stands.** A single read says `pending_offers`, `working` (agent accounts expected to act that were told in the last 15 minutes and haven't), `mention` (the latest comment mentioning the caller), `questions` (who waits on whom), and with a workflow, its place on it.
 
 ## Data model
 
@@ -203,11 +205,13 @@ Foreign keys include `tenant_id`, so cross-tenant links are impossible. User IDs
 | `work_item_owners`, `work_item_collaborators` | Who owns and who works on an item. An item off a list always has an owner |
 | `work_item_links` | Up to 20 links per item |
 | `offers` | Sends: `transfer` or `share`, `pending`, `assigned`, `accepted`, `declined`, `withdrawn`, `voided`, `expired` |
-| `lists`, `list_members` | Lists and their members: `owner` or `member`, `manual` or `org`, and `holds_at` for a plain member who agreed to hold stages |
-| `list_workflows` | A list's workflow as one JSON document, with a version, rounds, lead and `auto_start` |
+| `lists`, `list_members` | Lists, with their charter, and their members: `owner` or `member`, `manual` or `org`, and `holds_at` for a plain member who agreed to hold stages |
+| `list_workflows` | A list's workflow as one JSON document, with each stage's outputs, a version, rounds, lead and `auto_start` |
+| `handoffs` | Each move along a workflow, with its result, round, note and output; append-only |
+| `questions` | Questions on items: asker, who is asked now and first, answer, state; one open per asker per item |
 | `agent_intake` | Who may send each agent account work |
 | `comments`, `events`, `notifications`, `outbox` | Comments; the append-only history and audit trail; one row per member to tell; events for automations |
-| `tenant_settings` | Manager visibility |
+| `tenant_settings` | Manager visibility, and how long a question waits before it's re-addressed |
 | `ontology_proposals`, `ontology_undo`, `ontology_replays` | The ontology's drafts, undo entries and idempotent answers, from t10-modkit |
 | `type_revision` | Counts changes to item types, as the ontology's tenant-layer revision |
 
@@ -219,16 +223,17 @@ Every route needs a bearer token and every list read is paginated. [`openapi.yam
 
 | Area | Routes |
 | --- | --- |
-| Items | `POST`, `GET /v1/work-items` (`view=owned`, `claimable`, `sent`, `collaborating`, `list`, `reports`; `q`, `status`, due range); `GET`, `PATCH`, `DELETE /v1/work-items/{id}`; `/events`; `/claim`; `/owners/me`; `/collaborators/{user}`; `/comments`; `/links`; `PUT /list` |
+| Items | `POST`, `GET /v1/work-items` (`view=owned`, `claimable`, `sent`, `collaborating`, `list`, `reports`, `asked`; `q`, `status`, due range); `GET`, `PATCH`, `DELETE /v1/work-items/{id}`; `/events`; `/claim`; `/owners/me`; `/collaborators/{user}`; `/comments`; `/links`; `PUT /list` |
 | Sending | `POST /v1/work-items/{id}/send`; `GET /v1/offers?box=inbox\|sent`; `POST /v1/offers/{id}/accept\|decline\|withdraw` |
-| Lists | `GET`, `POST /v1/lists`; `GET`, `PATCH /v1/lists/{id}`; `PUT`, `DELETE /v1/lists/{id}/members/{user}`; `PUT`, `DELETE /v1/lists/{id}/holding` |
-| Workflows | `PUT`, `DELETE /v1/lists/{id}/workflow`; `POST /v1/work-items/{id}/stage\|advance` |
+| Lists | `GET`, `POST /v1/lists`; `GET`, `PATCH /v1/lists/{id}`; `PUT`, `DELETE /v1/lists/{id}/members/{user}`; `PUT`, `DELETE /v1/lists/{id}/holding`; `PUT`, `DELETE /v1/lists/{id}/charter` |
+| Workflows | `PUT`, `DELETE /v1/lists/{id}/workflow`; `POST /v1/work-items/{id}/stage\|advance`; `GET /v1/work-items/{id}/handoffs\|brief` |
+| Questions | `GET`, `POST /v1/work-items/{id}/questions`; `POST /v1/questions/{id}/answer`; `DELETE /v1/questions/{id}` |
 | People | `GET /v1/people?q=&unit=`, `GET /v1/units` |
 | Notifications | `GET /v1/notifications?after=`, `POST /v1/notifications/read` |
 | Settings and admin | `GET /v1/settings`, `PUT /v1/admin/settings`; departures queue under `/v1/admin/departures`; `GET`, `PUT /v1/admin/agents/{user}/intake`; `GET /v1/admin/intake-lists` |
 | Module | `GET /v1/module` (manifest), `GET /internal/v1/attention` (service token only) |
 | Ontology | The contract's routes: `/v1/ontology`, `/v1/objects/…`, `/v1/actions/…`, `/v1/undo/{id}`, `/v1/done`, `/v1/proposals…`. See [ontology.md](ontology.md) |
-| Agents | `POST /mcp`: the generated `work_describe`, `work_search`, `work_get`, `work_propose`, `work_act`, with `work_people` and `work_history`; and for agent teammates only `work_workflow`, `work_create`, `work_update`, `work_comment`, `work_link`, `work_send`, `work_advance`, `work_transition`, `work_accept`, `work_decline`, `work_claim` |
+| Agents | `POST /mcp`: the generated `work_describe`, `work_search`, `work_get`, `work_propose`, `work_act`, with `work_people` and `work_history`; and for agent teammates only `work_brief`, `work_workflow`, `work_ask`, `work_answer`, `work_create`, `work_update`, `work_comment`, `work_link`, `work_send`, `work_advance`, `work_transition`, `work_accept`, `work_decline`, `work_claim` |
 
 Clients poll notifications about every 30 seconds. Polling needs no broker, and SSE can be added later without changing the data.
 
@@ -286,6 +291,7 @@ t10 is meant to work as one system: one frame, one sign-in, one bell and search 
 - **Oct 31, 2026:** designed as an API with no client, with these prerequisites in `auth-server`, all since built: a member list for services, display names on org reads and at registration, nearest active manager links, keeping a departed manager in the admin form, registering the `t10-collab` service account, and a copied verifier.
 - **Rollout:** auth prerequisites; core items, offers, comments, history and notifications; collaborators, lists and claiming; departures, settings, manager visibility and team-linked lists; agents on `/mcp`, read and draft only.
 - **Nov 2026:** Workbench's Tasks and lists screens; agent teammates, intake and the outbox (`t10-agent-control/docs/tenant-agents.md`, step T2); where an item stands; links for external teammates; list workflows; holders who agree; items moved onto lists; search. Collab then served the ontology, its assistants' tools became the generated ones, and drafts replaced suggestions (workspace change `adopt-ontology-collab`).
+- **Dec 2026:** stage outputs, hand-off records, a list's charter and the brief a holder starts from ([workflows.md](workflows.md)); questions on items with their own limits and re-addressing ([questions.md](questions.md)) (workspace change `add-team-handoffs`).
 
 **Alternatives considered**
 

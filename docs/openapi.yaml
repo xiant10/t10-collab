@@ -386,7 +386,7 @@ paths:
       summary: List the items the caller can see
       operationId: listWorkItems
       parameters:
-        - {name: view, in: query, schema: {type: string, enum: [owned, sent, collaborating, list, reports, claimable]}, description: "reports is empty unless the tenant's manager_visibility allows it. claimable is open, unowned items on the caller's unarchived lists"}
+        - {name: view, in: query, schema: {type: string, enum: [owned, sent, collaborating, list, reports, claimable, asked]}, description: "reports is empty unless the tenant's manager_visibility allows it. claimable is open, unowned items on the caller's unarchived lists. asked is items with a question open to the caller"}
         - {name: list, in: query, schema: {type: string}, description: Required with view=list}
         - {name: status, in: query, schema: {type: string, enum: [todo, doing, done, cancelled, open]}, description: open is todo and doing}
         - {name: q, in: query, schema: {type: string, maxLength: 300}, description: Part of the title, ignoring case}
@@ -456,6 +456,10 @@ paths:
                           from: {type: string}
                           body: {type: string}
                           at: {type: string, format: date-time}
+                      questions:
+                        type: array
+                        description: The item's open questions, oldest first, so a reader sees who is waiting on whom and since when
+                        items: {$ref: "#/components/schemas/Question"}
         default: {$ref: "#/components/responses/Error"}
     patch:
       summary: Edit fields or status
@@ -705,8 +709,111 @@ paths:
                 result: {type: string, enum: [pass, changes]}
                 note: {type: string, maxLength: 2000, description: Needed with changes, to say what to fix, and with to, to say why the stages skipped don't apply}
                 to: {type: string, description: With pass, a stage from the item's workflow skip list}
+                output: {type: object, description: "With pass, the stage's outputs by key. A link is an https URL or {url, title}. A pass missing a required field, with a value that doesn't fit or a key the stage doesn't declare answers output_invalid with fields naming each; changes needs none"}
       responses:
         "200": {$ref: "#/components/responses/Item"}
+        default:
+          description: An error. output_invalid also carries fields, each of the stage's keys that didn't do, as missing, invalid or unknown
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: {$ref: "#/components/schemas/ErrorCode"}
+                  message: {type: string}
+                  fields: {type: object, additionalProperties: {type: string, enum: [missing, invalid, unknown]}}
+  /v1/work-items/{id}/handoffs:
+    parameters:
+      - {$ref: "#/components/parameters/id"}
+    get:
+      summary: List an item's hand-offs, oldest first
+      description: Each move along its list's workflow, as it was made, for whoever reads the item. See docs/workflows.md.
+      operationId: listHandoffs
+      responses:
+        "200":
+          description: The hand-offs
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  handoffs: {type: array, items: {$ref: "#/components/schemas/Handoff"}}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/work-items/{id}/brief:
+    parameters:
+      - {$ref: "#/components/parameters/id"}
+    get:
+      summary: What a holder reads to start
+      description: "The item, its list's charter, its stage with the guide and outputs a pass owes, where pass and changes take it, the hand-off that brought it to its stage (or, off a workflow, the offer that brought it to the caller), each earlier stage's latest output, the caller's open questions on it, and the comments since the caller last acted: the newest 20, with counts of the rest. Every member's text is marked with its author's ID and kind. See docs/workflows.md."
+      operationId: getBrief
+      responses:
+        "200":
+          description: The brief
+          content:
+            application/json:
+              schema: {type: object}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/work-items/{id}/questions:
+    parameters:
+      - {$ref: "#/components/parameters/id"}
+    get:
+      summary: List an item's questions, oldest first, with their answers
+      operationId: listQuestions
+      responses:
+        "200":
+          description: The questions
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  questions: {type: array, items: {$ref: "#/components/schemas/Question"}}
+        default: {$ref: "#/components/responses/Error"}
+    post:
+      summary: Ask a member who can read the item a question about it, as one of its owners
+      description: The item keeps its owners, stage and status. One open question per asker per item (question_open), 5 per asker between two moves of the item (question_limit). An agent account asked must take work from the asker (not_accepting). See docs/questions.md.
+      operationId: askQuestion
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [to, question]
+              properties:
+                to: {type: string}
+                question: {type: string, maxLength: 2000}
+      responses:
+        "201": {$ref: "#/components/responses/Question"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/questions/{id}/answer:
+    parameters:
+      - {$ref: "#/components/parameters/id"}
+    post:
+      summary: Answer a question, as the one it's asked of
+      description: A question no longer open answers not_open.
+      operationId: answerQuestion
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [answer]
+              properties:
+                answer: {type: string, maxLength: 4000}
+      responses:
+        "200": {$ref: "#/components/responses/Question"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/questions/{id}:
+    parameters:
+      - {$ref: "#/components/parameters/id"}
+    delete:
+      summary: Withdraw an open question, as its asker
+      operationId: withdrawQuestion
+      responses:
+        "200": {$ref: "#/components/responses/Question"}
         default: {$ref: "#/components/responses/Error"}
   /v1/work-items/{id}/stage:
     parameters:
@@ -810,6 +917,7 @@ paths:
               required: [name]
               properties:
                 name: {type: string, maxLength: 200}
+                client_ref: {type: string, maxLength: 100, description: A retry with the same client_ref returns the list the first call made}
       responses:
         "201": {$ref: "#/components/responses/List"}
         default: {$ref: "#/components/responses/Error"}
@@ -860,6 +968,35 @@ paths:
       operationId: removeListMember
       responses:
         "204": {description: Removed}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/lists/{id}/charter:
+    parameters:
+      - {$ref: "#/components/parameters/id"}
+    put:
+      summary: Set the list's charter, as a list owner
+      description: Its owners' conventions and definition of done, at most 8 KiB, served in every brief of its items. Recorded as list.charter_changed.
+      operationId: setListCharter
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text: {type: string, minLength: 1, maxLength: 8192}
+      responses:
+        "200":
+          description: The charter
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Charter"}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      summary: Clear the list's charter, as a list owner
+      operationId: clearListCharter
+      responses:
+        "204": {description: Cleared}
         default: {$ref: "#/components/responses/Error"}
   /v1/lists/{id}/holding:
     parameters:
@@ -1182,6 +1319,11 @@ components:
       content:
         application/json:
           schema: {$ref: "#/components/schemas/Settings"}
+    Question:
+      description: The question
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Question"}
     Offer:
       description: The offer
       content:
@@ -1334,6 +1476,7 @@ components:
             members: {type: integer}
         has_workflow: {type: boolean, description: Filled on the caller's page of lists}
         workflow: {$ref: "#/components/schemas/Workflow"}
+        charter: {$ref: "#/components/schemas/Charter"}
     Stage:
       type: object
       required: [name]
@@ -1345,6 +1488,61 @@ components:
         skip_when: {type: string, maxLength: 300, description: When the holder before may pass over this stage; not on the first stage}
         on_changes: {type: string, description: An earlier stage an item goes back to when its holder finds something}
         guide: {type: string, maxLength: 2000}
+        outputs:
+          type: object
+          description: "What a pass of this stage owes: at most 12 fields in the form item types use, plus link, and which are required. Left out, it owes nothing"
+          properties:
+            type: {type: string, enum: [object]}
+            properties:
+              type: object
+              additionalProperties:
+                type: object
+                properties:
+                  type: {type: string, enum: [string, integer, number, boolean, link]}
+                  title: {type: string, maxLength: 100}
+                  maxLength: {type: integer, maximum: 2000}
+                  enum: {type: array, items: {}}
+            order: {type: array, items: {type: string}}
+            required: {type: array, items: {type: string}}
+    Charter:
+      type: object
+      properties:
+        text: {type: string}
+        by: {type: string}
+        at: {type: string, format: date-time}
+    Handoff:
+      type: object
+      properties:
+        id: {type: string}
+        item_id: {type: string}
+        list_id: {type: string}
+        workflow_version: {type: integer}
+        from_stage: {type: string}
+        to_stage: {type: string, description: Empty when it left the workflow, as done or to the lead}
+        result: {type: string, enum: [pass, changes, moved, started, lead]}
+        round: {type: integer}
+        by: {type: string}
+        to: {type: string}
+        note: {type: string}
+        output: {type: object}
+        at: {type: string, format: date-time}
+    Question:
+      type: object
+      properties:
+        id: {type: string}
+        item_id: {type: string}
+        asker: {type: string}
+        to: {type: string, description: Who is asked now}
+        first_to: {type: string, description: Who was asked first, before a re-address}
+        question: {type: string}
+        answer: {type: string}
+        answered_by: {type: string}
+        state: {type: string, enum: [open, answered, withdrawn, closed]}
+        stage: {type: string}
+        asked_at: {type: string, format: date-time}
+        answered_at: {type: string, format: date-time}
+        readdressed_at: {type: string, format: date-time}
+        ended_at: {type: string, format: date-time}
     Workflow:
       type: object
       properties:
@@ -1371,6 +1569,8 @@ components:
       required: [manager_visibility]
       properties:
         manager_visibility: {type: string, enum: [none, direct_reports, all_reports]}
+        question_wait_minutes: {type: integer, minimum: 5, maximum: 20160, default: 1440, description: How long a question to a person waits before it goes to the lead or the asker's manager; kept when left out}
+        agent_question_wait_minutes: {type: integer, minimum: 5, maximum: 20160, default: 60, description: The same for a question to an agent account}
     NewOwner:
       type: object
       required: [to]
@@ -1523,3 +1723,8 @@ components:
         - org_unavailable
         - rate_limited
         - version_conflict
+        - output_invalid
+        - invalid_workflow
+        - question_open
+        - question_limit
+        - not_open

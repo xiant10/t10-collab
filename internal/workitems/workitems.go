@@ -42,6 +42,8 @@ const (
 	ViewReports       = "reports"
 	// ViewClaimable is open, unowned items on the caller's unarchived lists.
 	ViewClaimable = "claimable"
+	// ViewAsked is the items with a question open to the caller.
+	ViewAsked = "asked"
 )
 
 // StatusOpen filters for todo and doing together. It's never an item's status.
@@ -407,12 +409,35 @@ func (s *Service) managed(ctx context.Context, c policy.Caller) ([]string, error
 // who can see their work.
 type Settings struct {
 	ManagerVisibility string `json:"manager_visibility"`
+	// QuestionWaitMinutes is how long a question to a person waits for an
+	// answer before it goes to the lead or the asker's manager, and
+	// AgentQuestionWaitMinutes the same for one to an agent account. Left
+	// out, they keep their value. See docs/questions.md.
+	QuestionWaitMinutes      int `json:"question_wait_minutes"`
+	AgentQuestionWaitMinutes int `json:"agent_question_wait_minutes"`
 }
+
+// Defaults and bounds of the question waits, in minutes.
+const (
+	defaultQuestionWait      = 24 * 60
+	defaultAgentQuestionWait = 60
+	minQuestionWait          = 5
+	maxQuestionWait          = 14 * 24 * 60
+)
 
 // Settings reads the tenant's settings.
 func (s *Service) Settings(ctx context.Context, tenantID string) (Settings, error) {
 	value, err := policy.ManagerVisibility(ctx, s.pool, tenantID)
-	return Settings{ManagerVisibility: value}, err
+	if err != nil {
+		return Settings{}, err
+	}
+	out := Settings{ManagerVisibility: value, QuestionWaitMinutes: defaultQuestionWait, AgentQuestionWaitMinutes: defaultAgentQuestionWait}
+	err = s.pool.QueryRow(ctx, "SELECT question_wait_minutes, agent_question_wait_minutes FROM collab.tenant_settings WHERE tenant_id = $1",
+		tenantID).Scan(&out.QuestionWaitMinutes, &out.AgentQuestionWaitMinutes)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return Settings{}, fmt.Errorf("read settings: %w", err)
+	}
+	return out, nil
 }
 
 // SetSettings changes the tenant's settings, and records the admin who did. The
@@ -421,17 +446,31 @@ func (s *Service) SetSettings(ctx context.Context, c policy.Caller, next Setting
 	if !policy.ValidVisibility(next.ManagerVisibility) {
 		return ErrInvalid
 	}
+	for _, wait := range []int{next.QuestionWaitMinutes, next.AgentQuestionWaitMinutes} {
+		if wait != 0 && (wait < minQuestionWait || wait > maxQuestionWait) {
+			return ErrInvalid
+		}
+	}
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx,
-			`INSERT INTO collab.tenant_settings (tenant_id, manager_visibility, updated_by) VALUES ($1, $2, $3)
-			 ON CONFLICT (tenant_id) DO UPDATE SET manager_visibility = $2, updated_by = $3, updated_at = now()`,
-			c.TenantID, next.ManagerVisibility, c.UserID)
+			`INSERT INTO collab.tenant_settings (tenant_id, manager_visibility, updated_by, question_wait_minutes, agent_question_wait_minutes)
+			 VALUES ($1, $2, $3, COALESCE(NULLIF($4, 0), $6), COALESCE(NULLIF($5, 0), $7))
+			 ON CONFLICT (tenant_id) DO UPDATE SET manager_visibility = $2, updated_by = $3, updated_at = now(),
+			   question_wait_minutes = COALESCE(NULLIF($4, 0), tenant_settings.question_wait_minutes),
+			   agent_question_wait_minutes = COALESCE(NULLIF($5, 0), tenant_settings.agent_question_wait_minutes)`,
+			c.TenantID, next.ManagerVisibility, c.UserID, next.QuestionWaitMinutes, next.AgentQuestionWaitMinutes,
+			defaultQuestionWait, defaultAgentQuestionWait)
 		if err != nil {
 			return fmt.Errorf("write settings: %w", err)
 		}
-		return activity.Record(ctx, tx, c, activity.Change{
-			Kind: "settings.changed", Detail: map[string]any{"manager_visibility": next.ManagerVisibility},
-		})
+		detail := map[string]any{"manager_visibility": next.ManagerVisibility}
+		if next.QuestionWaitMinutes != 0 {
+			detail["question_wait_minutes"] = next.QuestionWaitMinutes
+		}
+		if next.AgentQuestionWaitMinutes != 0 {
+			detail["agent_question_wait_minutes"] = next.AgentQuestionWaitMinutes
+		}
+		return activity.Record(ctx, tx, c, activity.Change{Kind: "settings.changed", Detail: detail})
 	})
 }
 
@@ -689,6 +728,8 @@ func (s *Service) List(ctx context.Context, c policy.Caller, f Filter) ([]Item, 
 		   AND EXISTS (SELECT 1 FROM collab.list_members v WHERE v.tenant_id = i.tenant_id AND v.list_id = i.list_id AND v.user_id = $2)
 		   AND EXISTS (SELECT 1 FROM collab.lists l WHERE l.tenant_id = i.tenant_id AND l.id = i.list_id AND l.archived_at IS NULL)
 		   AND NOT EXISTS (SELECT 1 FROM collab.work_item_owners o WHERE o.tenant_id = i.tenant_id AND o.item_id = i.id)`
+	case ViewAsked:
+		view = "AND EXISTS (SELECT 1 FROM collab.questions v WHERE v.tenant_id = i.tenant_id AND v.item_id = i.id AND v.to_user_id = $2 AND v.state = 'open')"
 	default:
 		return nil, "", ErrInvalid
 	}
@@ -1367,4 +1408,49 @@ func (s *Service) Comments(ctx context.Context, c policy.Caller, id, cursor stri
 		return comments, page.Encode(last.CreatedAt, last.ID), nil
 	}
 	return comments, "", nil
+}
+
+// Since is the comments on an item since a member last acted on it: the newest
+// limit of them, oldest first, how many more since then were left out, and how
+// many came before. "Last acted" is their latest event on the item; one who
+// never acted gets the newest. The caller can read the item.
+type Since struct {
+	Comments []Comment `json:"comments"`
+	LeftOut  int       `json:"left_out"`
+	Earlier  int       `json:"earlier"`
+	// After is when the member last acted on the item, if ever.
+	After *time.Time `json:"after,omitempty"`
+}
+
+// CommentsSince reads Since for userID.
+func (s *Service) CommentsSince(ctx context.Context, tenantID, itemID, userID string, limit int) (Since, error) {
+	var out Since
+	if err := s.pool.QueryRow(ctx,
+		"SELECT max(at) FROM collab.events WHERE tenant_id = $1 AND item_id = $2 AND actor_user_id = $3",
+		tenantID, itemID, userID).Scan(&out.After); err != nil {
+		return Since{}, fmt.Errorf("read last action: %w", err)
+	}
+	var total int
+	if err := s.pool.QueryRow(ctx,
+		`SELECT count(*) FILTER (WHERE $3::timestamptz IS NULL OR created_at > $3), count(*) FILTER (WHERE created_at <= $3)
+		 FROM collab.comments WHERE tenant_id = $1 AND item_id = $2 AND deleted_at IS NULL`,
+		tenantID, itemID, out.After).Scan(&total, &out.Earlier); err != nil {
+		return Since{}, fmt.Errorf("count comments: %w", err)
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT * FROM (SELECT id, author_id, body, created_at FROM collab.comments
+		   WHERE tenant_id = $1 AND item_id = $2 AND deleted_at IS NULL AND ($3::timestamptz IS NULL OR created_at > $3)
+		   ORDER BY created_at DESC, id DESC LIMIT $4) newest ORDER BY created_at, id`,
+		tenantID, itemID, out.After, limit)
+	if err != nil {
+		return Since{}, fmt.Errorf("list comments: %w", err)
+	}
+	if out.Comments, err = pgx.CollectRows(rows, pgx.RowToStructByPos[Comment]); err != nil {
+		return Since{}, fmt.Errorf("list comments: %w", err)
+	}
+	if out.Comments == nil {
+		out.Comments = []Comment{}
+	}
+	out.LeftOut = total - len(out.Comments)
+	return out, nil
 }
