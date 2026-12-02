@@ -14,11 +14,11 @@ var Phases = []string{"todo", "doing", "done", "cancelled"}
 
 // Relations a move can be taken by: the ones policy already computes.
 const (
-	ByCreator      = "creator"
-	ByOwner        = "owner"
-	ByCollaborator = "collaborator"
-	ByRecipient    = "recipient"
-	ByListMember   = "list_member"
+	ByCreator         = "creator"
+	ByOwner           = "owner"
+	ByCollaborator    = "collaborator"
+	ByRecipient       = "recipient"
+	ByWorkGroupMember = "work_group_member"
 )
 
 // Payload keys a move can carry, stored on its event as its result.
@@ -71,7 +71,7 @@ type Offers struct {
 // Relations is one relation or several. A type may write `by: owner`.
 type Relations []string
 
-// UnmarshalJSON takes a string or a list.
+// UnmarshalJSON takes a string or a work group.
 func (r *Relations) UnmarshalJSON(data []byte) error {
 	var one string
 	if json.Unmarshal(data, &one) == nil {
@@ -335,8 +335,8 @@ func (d *Definition) validateTransitions() error {
 			return err
 		}
 		for _, by := range tr.By {
-			if !slices.Contains([]string{ByCreator, ByOwner, ByCollaborator, ByRecipient, ByListMember}, by) {
-				return invalid("%s: by must be creator, owner, collaborator, recipient or list_member", what)
+			if !slices.Contains([]string{ByCreator, ByOwner, ByCollaborator, ByRecipient, ByWorkGroupMember}, by) {
+				return invalid("%s: by must be creator, owner, collaborator, recipient or work_group_member", what)
 			}
 		}
 		for _, key := range tr.Payload {

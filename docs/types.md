@@ -99,8 +99,8 @@ A type with `states` gives its items a lifecycle. Each state has a `phase`, one 
   - `accept`, `decline` and `withdraw` move only an item still in the state `send` moved it to, unless they name `from`. `decline` may require a note.
   - `withdraw` covers every unanswered end: withdrawn, voided because the recipient left, or expired. An offer ended because the item closed or was deleted doesn't apply it.
   - The state moves before ownership does, so the offers an accept ends find the item already past them.
-- **Transitions** are the other moves. `by` is one or more of `creator`, `owner`, `collaborator`, `recipient`, `list_member`: relations `policy` already computes. `requires` names fields that must be filled, or payload keys that must be given. `payload` allows `reply` (text, up to 10,000 characters) and `links` (up to 20 `{url, title}`, https only), stored on the move's event as its result. `note: required` needs a note.
-- **Nothing else moves the state.** `PATCH` with `status` answers `409 transition_not_allowed`, and a typed item with states never goes on a list workflow (`409 typed_item_not_on_workflow`; auto-start leaves it alone).
+- **Transitions** are the other moves. `by` is one or more of `creator`, `owner`, `collaborator`, `recipient`, `work_group_member`: relations `policy` already computes. `requires` names fields that must be filled, or payload keys that must be given. `payload` allows `reply` (text, up to 10,000 characters) and `links` (up to 20 `{url, title}`, https only), stored on the move's event as its result. `note: required` needs a note.
+- **Nothing else moves the state.** `PATCH` with `status` answers `409 transition_not_allowed`, and a typed item with states never goes on a work group workflow (`409 typed_item_not_on_workflow`; auto-start leaves it alone).
 - **`moves`.** `GET /v1/work-items/{id}`, and a teammate's `work_workflow`, list the transitions the caller may take now, with what each needs, so a client draws a button per move.
 - **A state a later version removed** can only be left by a transition to a cancelled state.
 
@@ -138,10 +138,10 @@ Authorization: Bearer <t10-sales service token>
 
 | Profile | Who reads |
 | --- | --- |
-| `team` | Collab's own rule: creator, owners, collaborators, list members, the recipient of a pending offer, and managers per the tenant's `manager_visibility` |
+| `team` | Collab's own rule: creator, owners, collaborators, work group members, the recipient of a pending offer, and managers per the tenant's `manager_visibility` |
 | `participants` | The creator, owners and the recipient of a pending offer only |
 
-A sender whose transfer is accepted stays on as a collaborator, as on any item, so whoever handed a `participants` item on can still read it. A `participants` item can't be put on a list (`409 not_for_type`, and a database check backs it), can't take collaborators, and is never shown to managers, whatever the tenant's setting: the setting is a ceiling a type can lower. An admin reassigning one from the departures queue may give it only to its creator.
+A sender whose transfer is accepted stays on as a collaborator, as on any item, so whoever handed a `participants` item on can still read it. A `participants` item can't be put on a work group (`409 not_for_type`, and a database check backs it), can't take collaborators, and is never shown to managers, whatever the tenant's setting: the setting is a ceiling a type can lower. An admin reassigning one from the departures queue may give it only to its creator.
 
 ## Departures
 

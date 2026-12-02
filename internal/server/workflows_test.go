@@ -12,7 +12,7 @@ import (
 )
 
 // workflowTeam is carol's list with three agent teammates on it, each taking
-// work from the list: acc_lead builds, acc_close reviews and acc_test tests.
+// work from the work group: acc_lead builds, acc_close reviews and acc_test tests.
 func (h *harness) workflowTeam() (string, string) {
 	h.t.Helper()
 	ts := h.teammateServer()
@@ -20,9 +20,9 @@ func (h *harness) workflowTeam() (string, string) {
 	h.org.members[acme+"/acc_test"] = people.Member{UserID: "acc_test", DisplayName: "Test desk", Status: "active", UserStatus: "active", Kind: people.KindAgent, ManagerUserID: "carol"}
 	h.org.mu.Unlock()
 	h.url = ts.URL
-	list := h.want("carol", "POST", "/v1/lists", map[string]any{"name": "Payments"}, http.StatusCreated)["id"].(string)
+	list := h.want("carol", "POST", "/v1/work-groups", map[string]any{"name": "Payments"}, http.StatusCreated)["id"].(string)
 	for _, agent := range []string{"acc_lead", "acc_close", "acc_test"} {
-		h.want("carol", "PUT", "/v1/lists/"+list+"/members/"+agent, map[string]any{"role": "member"}, http.StatusNoContent)
+		h.want("carol", "PUT", "/v1/work-groups/"+list+"/members/"+agent, map[string]any{"role": "member"}, http.StatusNoContent)
 	}
 	return list, ts.URL
 }
@@ -59,20 +59,20 @@ func (h *harness) wantStage(reader, item, stage string, owner string, rounds int
 func TestAWorkflowRunsItsLoopsAndEndsWithAPerson(t *testing.T) {
 	h := newHarness(t)
 	list, mcp := h.workflowTeam()
-	path := "/v1/lists/" + list + "/workflow"
+	path := "/v1/work-groups/" + list + "/workflow"
 
-	// Every holder must be on the list and take work from it.
-	h.wantError("carol", "PUT", path, map[string]any{"stages": stages("acc_lead", "bob")}, http.StatusUnprocessableEntity, "not_on_list")
+	// Every holder must be on the work group and take work from it.
+	h.wantError("carol", "PUT", path, map[string]any{"stages": stages("acc_lead", "bob")}, http.StatusUnprocessableEntity, "not_on_work_group")
 	h.wantError("carol", "PUT", path, map[string]any{"stages": stages("acc_lead")}, http.StatusUnprocessableEntity, "holder_not_accepting")
 	for _, agent := range []string{"acc_lead", "acc_close", "acc_test"} {
-		h.want("eve", "PUT", "/v1/admin/agents/"+agent+"/intake", map[string]any{"lists": []string{list}}, http.StatusOK)
+		h.want("eve", "PUT", "/v1/admin/agents/"+agent+"/intake", map[string]any{"work_groups": []string{list}}, http.StatusOK)
 	}
 	// Changes go back only, to a stage before.
 	bad := stages("acc_lead", "acc_close")
 	bad[0]["id"], bad[0]["on_changes"] = "stg_build", "stg_review"
 	bad[1]["id"] = "stg_review"
 	h.wantError("carol", "PUT", path, map[string]any{"stages": bad}, http.StatusBadRequest, "invalid_request")
-	// Only a list owner shapes the route.
+	// Only a work group owner shapes the route.
 	h.wantError("acc_lead", "PUT", path, map[string]any{"stages": stages("acc_lead")}, http.StatusForbidden, "forbidden")
 
 	route := stages("acc_lead", "acc_close", "acc_test", "carol")
@@ -86,7 +86,7 @@ func TestAWorkflowRunsItsLoopsAndEndsWithAPerson(t *testing.T) {
 		t.Fatalf("workflow = %v", wf)
 	}
 
-	item := h.want("carol", "POST", "/v1/work-items", map[string]any{"title": "Second approver", "list_id": list}, http.StatusCreated)["id"].(string)
+	item := h.want("carol", "POST", "/v1/work-items", map[string]any{"title": "Second approver", "work_group_id": list}, http.StatusCreated)["id"].(string)
 	h.clearOutbox()
 	h.want("carol", "POST", "/v1/work-items/"+item+"/stage", map[string]any{"note": "Please build this"}, http.StatusOK)
 	h.wantStage("carol", item, "Build", "acc_lead", 0)
@@ -154,17 +154,17 @@ func TestChangingAWorkflowKeepsItemsInFlight(t *testing.T) {
 	h := newHarness(t)
 	list, mcp := h.workflowTeam()
 	for _, agent := range []string{"acc_lead", "acc_close"} {
-		h.want("eve", "PUT", "/v1/admin/agents/"+agent+"/intake", map[string]any{"lists": []string{list}}, http.StatusOK)
+		h.want("eve", "PUT", "/v1/admin/agents/"+agent+"/intake", map[string]any{"work_groups": []string{list}}, http.StatusOK)
 	}
-	path := "/v1/lists/" + list + "/workflow"
+	path := "/v1/work-groups/" + list + "/workflow"
 	wf := h.want("carol", "PUT", path, map[string]any{"stages": stages("acc_lead", "acc_close")}, http.StatusOK)
 	saved := wf["stages"].([]any)
 	build, review := saved[0].(map[string]any), saved[1].(map[string]any)
 	if build["id"] == "" || wf["rounds"].(float64) != 3 {
 		t.Fatalf("workflow = %v", wf)
 	}
-	a := h.want("carol", "POST", "/v1/work-items", map[string]any{"title": "A", "list_id": list}, http.StatusCreated)["id"].(string)
-	b := h.want("carol", "POST", "/v1/work-items", map[string]any{"title": "B", "list_id": list}, http.StatusCreated)["id"].(string)
+	a := h.want("carol", "POST", "/v1/work-items", map[string]any{"title": "A", "work_group_id": list}, http.StatusCreated)["id"].(string)
+	b := h.want("carol", "POST", "/v1/work-items", map[string]any{"title": "B", "work_group_id": list}, http.StatusCreated)["id"].(string)
 	h.want("carol", "POST", "/v1/work-items/"+a+"/stage", map[string]any{}, http.StatusOK)
 	h.want("carol", "POST", "/v1/work-items/"+b+"/stage", map[string]any{"stage": review["id"]}, http.StatusOK)
 
@@ -179,10 +179,10 @@ func TestChangingAWorkflowKeepsItemsInFlight(t *testing.T) {
 		t.Errorf("last event on B = %v", last)
 	}
 
-	// A holder taken off the list doesn't get the item; the lead does.
+	// A holder taken off the work group doesn't get the item; the lead does.
 	h.want("carol", "PUT", path, map[string]any{"stages": []any{build, review}}, http.StatusOK)
 	h.want("carol", "POST", "/v1/work-items/"+b+"/stage", map[string]any{}, http.StatusOK)
-	h.want("carol", "DELETE", "/v1/lists/"+list+"/members/acc_close", nil, http.StatusNoContent)
+	h.want("carol", "DELETE", "/v1/work-groups/"+list+"/members/acc_close", nil, http.StatusNoContent)
 	advanced := call(t, mcp, "teammate:acc_lead", "work_advance", map[string]any{"id": b, "result": "pass", "note": "built"})
 	if advanced.failed {
 		t.Fatal(advanced.text)
@@ -212,9 +212,9 @@ func TestAWorkflowStartsItemsSharesStagesAndSkips(t *testing.T) {
 	h := newHarness(t)
 	list, mcp := h.workflowTeam()
 	for _, agent := range []string{"acc_lead", "acc_close", "acc_test"} {
-		h.want("eve", "PUT", "/v1/admin/agents/"+agent+"/intake", map[string]any{"lists": []string{list}}, http.StatusOK)
+		h.want("eve", "PUT", "/v1/admin/agents/"+agent+"/intake", map[string]any{"work_groups": []string{list}}, http.StatusOK)
 	}
-	path := "/v1/lists/" + list + "/workflow"
+	path := "/v1/work-groups/" + list + "/workflow"
 	route := []map[string]any{
 		{"id": "stg_build", "name": "Build", "holders": []string{"acc_lead", "acc_close"}},
 		{"id": "stg_test", "name": "Test", "holder": "acc_test", "on_changes": "stg_build", "skip_when": "Only docs changed"},
@@ -233,11 +233,11 @@ func TestAWorkflowStartsItemsSharesStagesAndSkips(t *testing.T) {
 	}
 
 	// New items start at Build by themselves, each going to the builder with
-	// fewer open items, and nobody else on the list is woken.
+	// fewer open items, and nobody else on the work group is woken.
 	h.clearOutbox()
 	create := func(title string) string {
 		t.Helper()
-		return h.want("carol", "POST", "/v1/work-items", map[string]any{"title": title, "list_id": list}, http.StatusCreated)["id"].(string)
+		return h.want("carol", "POST", "/v1/work-items", map[string]any{"title": title, "work_group_id": list}, http.StatusCreated)["id"].(string)
 	}
 	a, b := create("A"), create("B")
 	h.wantStage("carol", a, "Build", "acc_lead", 0)
@@ -284,7 +284,7 @@ func TestAWorkflowStartsItemsSharesStagesAndSkips(t *testing.T) {
 	h.wantError("acc_test", "POST", "/v1/work-items/"+a+"/advance", map[string]any{"result": "pass", "to": "done", "note": "x"}, http.StatusConflict, "cant_skip")
 
 	// An item sent at creation goes where it's sent, not to Build.
-	sent := h.want("carol", "POST", "/v1/work-items", map[string]any{"title": "G", "list_id": list, "send": map[string]any{"to": "bob", "note": "yours"}}, http.StatusCreated)
+	sent := h.want("carol", "POST", "/v1/work-items", map[string]any{"title": "G", "work_group_id": list, "send": map[string]any{"to": "bob", "note": "yours"}}, http.StatusCreated)
 	if sent["stage"] != nil {
 		t.Errorf("sent item started: %v", sent["stage"])
 	}
@@ -294,80 +294,80 @@ func TestListChangesKeepTheWorkflowOnItsMembers(t *testing.T) {
 	h := newHarness(t)
 	list, _ := h.workflowTeam()
 	for _, agent := range []string{"acc_lead", "acc_close"} {
-		h.want("eve", "PUT", "/v1/admin/agents/"+agent+"/intake", map[string]any{"lists": []string{list}}, http.StatusOK)
+		h.want("eve", "PUT", "/v1/admin/agents/"+agent+"/intake", map[string]any{"work_groups": []string{list}}, http.StatusOK)
 	}
-	h.want("carol", "PUT", "/v1/lists/"+list+"/members/bob", map[string]any{"role": "member"}, http.StatusNoContent)
-	path := "/v1/lists/" + list + "/workflow"
+	h.want("carol", "PUT", "/v1/work-groups/"+list+"/members/bob", map[string]any{"role": "member"}, http.StatusNoContent)
+	path := "/v1/work-groups/" + list + "/workflow"
 	h.want("carol", "PUT", path, map[string]any{"stages": []map[string]any{
 		{"id": "stg_build", "name": "Build", "holders": []string{"acc_lead", "acc_close"}},
 		{"id": "stg_approve", "name": "Approve", "holder": "carol"},
 	}}, http.StatusOK)
-	if lists := h.want("bob", "GET", "/v1/lists", nil, http.StatusOK)["lists"].([]any); lists[0].(map[string]any)["has_workflow"] != true {
+	if lists := h.want("bob", "GET", "/v1/work-groups", nil, http.StatusOK)["work_groups"].([]any); lists[0].(map[string]any)["has_workflow"] != true {
 		t.Errorf("lists = %v", lists)
 	}
 
 	// Any member starts an item nobody owns at the first stage, as they may
-	// claim it; only a list owner puts it further on.
+	// claim it; only a work group owner puts it further on.
 	unowned := func() string {
-		return h.want("bob", "POST", "/v1/work-items", map[string]any{"title": "Task", "list_id": list, "unowned": true}, http.StatusCreated)["id"].(string)
+		return h.want("bob", "POST", "/v1/work-items", map[string]any{"title": "Task", "work_group_id": list, "unowned": true}, http.StatusCreated)["id"].(string)
 	}
 	a := unowned()
 	h.wantError("bob", "POST", "/v1/work-items/"+a+"/stage", map[string]any{"stage": "stg_approve"}, http.StatusForbidden, "forbidden")
 	h.want("bob", "POST", "/v1/work-items/"+a+"/stage", map[string]any{}, http.StatusOK)
 	h.wantStage("bob", a, "Build", "acc_lead", 0)
 
-	// An agent its admin no longer lets take work from the list isn't given
+	// An agent its admin no longer lets take work from the work group isn't given
 	// any, though it would be next.
-	h.want("eve", "PUT", "/v1/admin/agents/acc_close/intake", map[string]any{"lists": []string{}}, http.StatusOK)
+	h.want("eve", "PUT", "/v1/admin/agents/acc_close/intake", map[string]any{"work_groups": []string{}}, http.StatusOK)
 	b := unowned()
 	h.want("bob", "POST", "/v1/work-items/"+b+"/stage", map[string]any{}, http.StatusOK)
 	h.wantStage("bob", b, "Build", "acc_lead", 0)
 
-	// A holder taken off the list leaves stages that have others.
-	h.want("carol", "DELETE", "/v1/lists/"+list+"/members/acc_close", nil, http.StatusNoContent)
-	wf := h.want("carol", "GET", "/v1/lists/"+list, nil, http.StatusOK)["workflow"].(map[string]any)
+	// A holder taken off the work group leaves stages that have others.
+	h.want("carol", "DELETE", "/v1/work-groups/"+list+"/members/acc_close", nil, http.StatusNoContent)
+	wf := h.want("carol", "GET", "/v1/work-groups/"+list, nil, http.StatusOK)["workflow"].(map[string]any)
 	if holders := strs(wf["stages"].([]any)[0].(map[string]any)["holders"]); !slices.Equal(holders, []string{"acc_lead"}) {
 		t.Errorf("Build holders = %v", holders)
 	}
-	// A lead who stops owning the list gives way to an owner, who is told.
-	h.want("carol", "PUT", "/v1/lists/"+list+"/members/bob", map[string]any{"role": "owner"}, http.StatusNoContent)
-	h.want("carol", "PUT", "/v1/lists/"+list+"/members/carol", map[string]any{"role": "member"}, http.StatusNoContent)
-	wf = h.want("carol", "GET", "/v1/lists/"+list, nil, http.StatusOK)["workflow"].(map[string]any)
+	// A lead who stops owning the work group gives way to an owner, who is told.
+	h.want("carol", "PUT", "/v1/work-groups/"+list+"/members/bob", map[string]any{"role": "owner"}, http.StatusNoContent)
+	h.want("carol", "PUT", "/v1/work-groups/"+list+"/members/carol", map[string]any{"role": "member"}, http.StatusNoContent)
+	wf = h.want("carol", "GET", "/v1/work-groups/"+list, nil, http.StatusOK)["workflow"].(map[string]any)
 	if wf["lead"] != "bob" {
 		t.Errorf("lead = %v, want bob", wf["lead"])
 	}
 	var told bool
 	if err := h.pool.QueryRow(context.Background(),
 		`SELECT EXISTS (SELECT 1 FROM collab.notifications n JOIN collab.events e ON e.tenant_id = n.tenant_id AND e.id = n.event_id
-		 WHERE n.user_id = 'bob' AND e.kind = 'list.workflow_changed' AND e.detail->>'lead' = 'bob')`).Scan(&told); err != nil || !told {
+		 WHERE n.user_id = 'bob' AND e.kind = 'work_group.workflow_changed' AND e.detail->>'lead' = 'bob')`).Scan(&told); err != nil || !told {
 		t.Errorf("bob wasn't told he leads the workflow: %v", err)
 	}
 }
 
 func TestAPersonHoldsStagesOnlyOnceTheyAgree(t *testing.T) {
 	h := newHarness(t)
-	list := h.want("carol", "POST", "/v1/lists", map[string]any{"name": "Reviews"}, http.StatusCreated)["id"].(string)
-	h.want("carol", "PUT", "/v1/lists/"+list+"/members/bob", map[string]any{"role": "member"}, http.StatusNoContent)
-	h.want("carol", "PUT", "/v1/lists/"+list+"/workflow", map[string]any{"stages": []map[string]any{
+	list := h.want("carol", "POST", "/v1/work-groups", map[string]any{"name": "Reviews"}, http.StatusCreated)["id"].(string)
+	h.want("carol", "PUT", "/v1/work-groups/"+list+"/members/bob", map[string]any{"role": "member"}, http.StatusNoContent)
+	h.want("carol", "PUT", "/v1/work-groups/"+list+"/workflow", map[string]any{"stages": []map[string]any{
 		{"id": "stg_write", "name": "Write", "holder": "carol"},
 		{"id": "stg_review", "name": "Review", "holder": "bob"},
 	}}, http.StatusOK)
 	var asked bool
 	if err := h.pool.QueryRow(context.Background(),
 		`SELECT EXISTS (SELECT 1 FROM collab.notifications n JOIN collab.events e ON e.tenant_id = n.tenant_id AND e.id = n.event_id
-		 WHERE n.user_id = 'bob' AND e.kind = 'list.holder_named')`).Scan(&asked); err != nil || !asked {
+		 WHERE n.user_id = 'bob' AND e.kind = 'work_group.holder_named')`).Scan(&asked); err != nil || !asked {
 		t.Errorf("bob wasn't asked to hold Review: %v", err)
 	}
 
-	// A list owner can't put work on a peer without asking: until bob agrees,
+	// A work group owner can't put work on a peer without asking: until bob agrees,
 	// Review passes him over and the item goes to the lead.
-	item := h.want("carol", "POST", "/v1/work-items", map[string]any{"title": "Doc", "list_id": list}, http.StatusCreated)["id"].(string)
+	item := h.want("carol", "POST", "/v1/work-items", map[string]any{"title": "Doc", "work_group_id": list}, http.StatusCreated)["id"].(string)
 	h.want("carol", "POST", "/v1/work-items/"+item+"/stage", map[string]any{}, http.StatusOK)
 	h.want("carol", "POST", "/v1/work-items/"+item+"/advance", map[string]any{"result": "pass"}, http.StatusOK)
 	h.wantStage("carol", item, "", "carol", 0)
 
-	h.want("bob", "PUT", "/v1/lists/"+list+"/holding", nil, http.StatusNoContent)
-	members := h.want("bob", "GET", "/v1/lists/"+list, nil, http.StatusOK)["members"].([]any)
+	h.want("bob", "PUT", "/v1/work-groups/"+list+"/holding", nil, http.StatusNoContent)
+	members := h.want("bob", "GET", "/v1/work-groups/"+list, nil, http.StatusOK)["members"].([]any)
 	if !slices.ContainsFunc(members, func(m any) bool { return m.(map[string]any)["user_id"] == "bob" && m.(map[string]any)["holds"] == true }) {
 		t.Errorf("members = %v", members)
 	}
@@ -376,16 +376,16 @@ func TestAPersonHoldsStagesOnlyOnceTheyAgree(t *testing.T) {
 	h.wantStage("carol", item, "Review", "bob", 0)
 
 	// Withdrawing leaves what he holds with him, and stops new items.
-	h.want("bob", "DELETE", "/v1/lists/"+list+"/holding", nil, http.StatusNoContent)
+	h.want("bob", "DELETE", "/v1/work-groups/"+list+"/holding", nil, http.StatusNoContent)
 	h.wantStage("carol", item, "Review", "bob", 0)
-	other := h.want("carol", "POST", "/v1/work-items", map[string]any{"title": "Doc 2", "list_id": list}, http.StatusCreated)["id"].(string)
+	other := h.want("carol", "POST", "/v1/work-items", map[string]any{"title": "Doc 2", "work_group_id": list}, http.StatusCreated)["id"].(string)
 	h.want("carol", "POST", "/v1/work-items/"+other+"/stage", map[string]any{}, http.StatusOK)
 	h.want("carol", "POST", "/v1/work-items/"+other+"/advance", map[string]any{"result": "pass"}, http.StatusOK)
 	h.wantStage("carol", other, "", "carol", 0)
 
 	// An owner holds without asking, and keeps holding once made a member.
-	h.want("carol", "PUT", "/v1/lists/"+list+"/members/bob", map[string]any{"role": "owner"}, http.StatusNoContent)
-	h.want("carol", "PUT", "/v1/lists/"+list+"/members/bob", map[string]any{"role": "member"}, http.StatusNoContent)
+	h.want("carol", "PUT", "/v1/work-groups/"+list+"/members/bob", map[string]any{"role": "owner"}, http.StatusNoContent)
+	h.want("carol", "PUT", "/v1/work-groups/"+list+"/members/bob", map[string]any{"role": "member"}, http.StatusNoContent)
 	h.want("carol", "POST", "/v1/work-items/"+other+"/stage", map[string]any{}, http.StatusOK)
 	h.want("carol", "POST", "/v1/work-items/"+other+"/advance", map[string]any{"result": "pass"}, http.StatusOK)
 	h.wantStage("carol", other, "Review", "bob", 0)
@@ -394,31 +394,31 @@ func TestAPersonHoldsStagesOnlyOnceTheyAgree(t *testing.T) {
 func TestATaskMadeElsewhereJoinsAListAndItsWorkflow(t *testing.T) {
 	h := newHarness(t)
 	list, _ := h.workflowTeam()
-	h.want("eve", "PUT", "/v1/admin/agents/acc_lead/intake", map[string]any{"lists": []string{list}}, http.StatusOK)
-	h.want("carol", "PUT", "/v1/lists/"+list+"/workflow", map[string]any{"auto_start": true, "stages": []map[string]any{
+	h.want("eve", "PUT", "/v1/admin/agents/acc_lead/intake", map[string]any{"work_groups": []string{list}}, http.StatusOK)
+	h.want("carol", "PUT", "/v1/work-groups/"+list+"/workflow", map[string]any{"auto_start": true, "stages": []map[string]any{
 		{"id": "stg_build", "name": "Build", "holder": "acc_lead"},
 	}}, http.StatusOK)
 	item := h.want("carol", "POST", "/v1/work-items", map[string]any{"title": "From a conversation"}, http.StatusCreated)["id"].(string)
-	// Only an owner moves it, and only onto a list they're on.
-	h.wantError("bob", "PUT", "/v1/work-items/"+item+"/list", map[string]any{"list_id": list}, http.StatusNotFound, "not_found")
-	other := h.want("bob", "POST", "/v1/lists", map[string]any{"name": "Bob's"}, http.StatusCreated)["id"].(string)
-	h.wantError("carol", "PUT", "/v1/work-items/"+item+"/list", map[string]any{"list_id": other}, http.StatusNotFound, "not_found")
+	// Only an owner moves it, and only onto a work group they're on.
+	h.wantError("bob", "PUT", "/v1/work-items/"+item+"/list", map[string]any{"work_group_id": list}, http.StatusNotFound, "not_found")
+	other := h.want("bob", "POST", "/v1/work-groups", map[string]any{"name": "Bob's"}, http.StatusCreated)["id"].(string)
+	h.wantError("carol", "PUT", "/v1/work-items/"+item+"/list", map[string]any{"work_group_id": other}, http.StatusNotFound, "not_found")
 
-	moved := h.want("carol", "PUT", "/v1/work-items/"+item+"/list", map[string]any{"list_id": list}, http.StatusOK)
-	if moved["list_id"] != list || moved["stage"] != "stg_build" {
+	moved := h.want("carol", "PUT", "/v1/work-items/"+item+"/list", map[string]any{"work_group_id": list}, http.StatusOK)
+	if moved["work_group_id"] != list || moved["stage"] != "stg_build" {
 		t.Fatalf("moved = %v", moved)
 	}
 	h.wantStage("carol", item, "Build", "acc_lead", 0)
 
-	// Taking an item off its list takes it off the workflow; its owner keeps it.
-	h.want("carol", "PUT", "/v1/lists/"+list+"/workflow", map[string]any{"stages": []map[string]any{
+	// Taking an item off its work group takes it off the workflow; its owner keeps it.
+	h.want("carol", "PUT", "/v1/work-groups/"+list+"/workflow", map[string]any{"stages": []map[string]any{
 		{"id": "stg_build", "name": "Build", "holder": "carol"},
 	}}, http.StatusOK)
-	mine := h.want("carol", "POST", "/v1/work-items", map[string]any{"title": "Mine", "list_id": list}, http.StatusCreated)["id"].(string)
+	mine := h.want("carol", "POST", "/v1/work-items", map[string]any{"title": "Mine", "work_group_id": list}, http.StatusCreated)["id"].(string)
 	h.want("carol", "POST", "/v1/work-items/"+mine+"/stage", map[string]any{}, http.StatusOK)
 	h.wantStage("carol", mine, "Build", "carol", 0)
-	off := h.want("carol", "PUT", "/v1/work-items/"+mine+"/list", map[string]any{"list_id": ""}, http.StatusOK)
-	if off["list_id"] != nil || off["stage"] != nil || !slices.Equal(strs(off["owners"]), []string{"carol"}) {
+	off := h.want("carol", "PUT", "/v1/work-items/"+mine+"/list", map[string]any{"work_group_id": ""}, http.StatusOK)
+	if off["work_group_id"] != nil || off["stage"] != nil || !slices.Equal(strs(off["owners"]), []string{"carol"}) {
 		t.Errorf("off = %v", off)
 	}
 	events := h.want("carol", "GET", "/v1/work-items/"+mine+"/events", nil, http.StatusOK)["events"].([]any)
@@ -426,7 +426,7 @@ func TestATaskMadeElsewhereJoinsAListAndItsWorkflow(t *testing.T) {
 	for _, e := range events {
 		kinds = append(kinds, e.(map[string]any)["kind"].(string))
 	}
-	if !slices.Contains(kinds, "workflow.left") || kinds[len(kinds)-1] != "item.list_changed" {
+	if !slices.Contains(kinds, "workflow.left") || kinds[len(kinds)-1] != "item.work_group_changed" {
 		t.Errorf("events = %v", kinds)
 	}
 }

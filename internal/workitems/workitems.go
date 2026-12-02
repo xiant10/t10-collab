@@ -38,10 +38,12 @@ const (
 	ViewOwned         = "owned"
 	ViewSent          = "sent"
 	ViewCollaborating = "collaborating"
-	ViewList          = "list"
+	ViewWorkGroup     = "work_group"
 	ViewReports       = "reports"
 	// ViewClaimable is open, unowned items on the caller's unarchived lists.
 	ViewClaimable = "claimable"
+	// ViewAsked is the items with a question open to the caller.
+	ViewAsked = "asked"
 )
 
 // StatusOpen filters for todo and doing together. It's never an item's status.
@@ -70,9 +72,9 @@ var (
 	ErrAlreadyOwned = errors.New("item already has an owner")
 	// ErrClosed means a done or cancelled item can't be claimed.
 	ErrClosed = errors.New("item is closed")
-	// ErrListArchived means an archived list takes no new items.
-	ErrListArchived = errors.New("list is archived")
-	// ErrNotForType means the item's type doesn't allow this, such as a list or
+	// ErrWorkGroupArchived means an archived work group takes no new items.
+	ErrWorkGroupArchived = errors.New("work group is archived")
+	// ErrNotForType means the item's type doesn't allow this, such as a work group or
 	// a collaborator on an item only its participants may read.
 	ErrNotForType = errors.New("not allowed for this item's type")
 )
@@ -92,7 +94,7 @@ type Item struct {
 	Priority      string     `json:"priority"`
 	DueAt         *time.Time `json:"due_at"`
 	CreatorID     string     `json:"creator_id"`
-	ListID        string     `json:"list_id,omitempty"`
+	WorkGroupID   string     `json:"work_group_id,omitempty"`
 	Version       int        `json:"version"`
 	Owners        []string   `json:"owners"`
 	Collaborators []string   `json:"collaborators"`
@@ -100,7 +102,7 @@ type Item struct {
 	UpdatedAt     time.Time  `json:"updated_at"`
 	// Links point to where its work happens, such as a pull request.
 	Links []Link `json:"links"`
-	// Stage is the item's stage on its list's workflow, empty off it. Rounds
+	// Stage is the item's stage on its work group's workflow, empty off it. Rounds
 	// counts the times it went back. See docs/workflows.md.
 	Stage  string `json:"stage,omitempty"`
 	Rounds int    `json:"rounds,omitempty"`
@@ -129,7 +131,7 @@ func (i Item) Closed() bool { return closed(i.Status) }
 
 func closed(status string) bool { return status == StatusDone || status == StatusCancelled }
 
-const itemColumns = `i.id, i.title, i.description, i.status, i.priority, i.due_at, i.creator_id, COALESCE(i.list_id, ''), i.version,
+const itemColumns = `i.id, i.title, i.description, i.status, i.priority, i.due_at, i.creator_id, COALESCE(i.work_group_id, ''), i.version,
 	ARRAY(SELECT o.user_id FROM collab.work_item_owners o WHERE o.tenant_id = i.tenant_id AND o.item_id = i.id ORDER BY o.user_id),
 	ARRAY(SELECT c.user_id FROM collab.work_item_collaborators c WHERE c.tenant_id = i.tenant_id AND c.item_id = i.id ORDER BY c.user_id),
 	i.created_at, i.updated_at, COALESCE(i.stage, ''), i.rounds,
@@ -139,7 +141,7 @@ const itemColumns = `i.id, i.title, i.description, i.status, i.priority, i.due_a
 func scanItem(row pgx.Row, extra ...any) (Item, error) {
 	var i Item
 	var links []byte
-	err := row.Scan(append([]any{&i.ID, &i.Title, &i.Description, &i.Status, &i.Priority, &i.DueAt, &i.CreatorID, &i.ListID, &i.Version,
+	err := row.Scan(append([]any{&i.ID, &i.Title, &i.Description, &i.Status, &i.Priority, &i.DueAt, &i.CreatorID, &i.WorkGroupID, &i.Version,
 		&i.Owners, &i.Collaborators, &i.CreatedAt, &i.UpdatedAt, &i.Stage, &i.Rounds,
 		&i.Type, &i.TypeVersion, &i.Fields, &i.State, &i.SubjectRef, &i.Visibility, &i.Departure, &links}, extra...)...)
 	if err == nil {
@@ -167,9 +169,9 @@ type NewItem struct {
 	DueAt       *time.Time `json:"due_at"`
 	// ClientRef makes a retry return the first item. It's unique per creator.
 	ClientRef string `json:"client_ref"`
-	// ListID puts the item on a list the caller is a member of.
-	ListID string `json:"list_id"`
-	// Unowned starts a list item with no owner, for any member to claim.
+	// WorkGroupID puts the item on a work group the caller is a member of.
+	WorkGroupID string `json:"work_group_id"`
+	// Unowned starts a work group item with no owner, for any member to claim.
 	Unowned bool `json:"unowned"`
 	// Type is a module's item type. Empty is collab.task.
 	Type string `json:"type"`
@@ -193,12 +195,12 @@ func (s *Service) Create(ctx context.Context, c policy.Caller, n NewItem, after 
 		n.Priority = "normal"
 	}
 	if !validTitle(n.Title) || utf8.RuneCountInString(n.Description) > maxDescription || !validPriority(n.Priority) ||
-		(n.Unowned && n.ListID == "") {
+		(n.Unowned && n.WorkGroupID == "") {
 		return Item{}, ErrInvalid
 	}
 	var ref, listID, subject *string
-	if n.ListID != "" {
-		listID = &n.ListID
+	if n.WorkGroupID != "" {
+		listID = &n.WorkGroupID
 	}
 	if n.ClientRef != "" {
 		ref = &n.ClientRef
@@ -214,7 +216,7 @@ func (s *Service) Create(ctx context.Context, c policy.Caller, n NewItem, after 
 		if err != nil {
 			return err
 		}
-		if t.Visibility == types.VisibilityParticipants && n.ListID != "" {
+		if t.Visibility == types.VisibilityParticipants && n.WorkGroupID != "" {
 			return ErrNotForType
 		}
 		if err := t.CheckSubject(n.SubjectRef); err != nil {
@@ -228,25 +230,25 @@ func (s *Service) Create(ctx context.Context, c policy.Caller, n NewItem, after 
 		if t.HasStates() {
 			status, state = t.Phase(t.Initial), &t.Initial
 		}
-		if n.ListID != "" {
+		if n.WorkGroupID != "" {
 			var open bool
 			err := tx.QueryRow(ctx,
-				`SELECT l.archived_at IS NULL FROM collab.lists l
-				 JOIN collab.list_members m ON m.tenant_id = l.tenant_id AND m.list_id = l.id AND m.user_id = $3
-				 WHERE l.tenant_id = $1 AND l.id = $2 FOR KEY SHARE OF l`, c.TenantID, n.ListID, c.UserID).Scan(&open)
+				`SELECT l.archived_at IS NULL FROM collab.work_groups l
+				 JOIN collab.work_group_members m ON m.tenant_id = l.tenant_id AND m.work_group_id = l.id AND m.user_id = $3
+				 WHERE l.tenant_id = $1 AND l.id = $2 FOR KEY SHARE OF l`, c.TenantID, n.WorkGroupID, c.UserID).Scan(&open)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return policy.ErrNotFound
 			}
 			if err != nil {
-				return fmt.Errorf("read list: %w", err)
+				return fmt.Errorf("read work group: %w", err)
 			}
 			if !open {
-				return ErrListArchived
+				return ErrWorkGroupArchived
 			}
 		}
 		id := ids.New("wi")
 		tag, err := tx.Exec(ctx,
-			`INSERT INTO collab.work_items (tenant_id, id, title, description, priority, due_at, creator_id, client_ref, list_id,
+			`INSERT INTO collab.work_items (tenant_id, id, title, description, priority, due_at, creator_id, client_ref, work_group_id,
 			                                type, type_version, fields, subject_ref, visibility, departure, status, state)
 			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
 			 ON CONFLICT (tenant_id, creator_id, client_ref) WHERE client_ref IS NOT NULL DO NOTHING`,
@@ -272,20 +274,20 @@ func (s *Service) Create(ctx context.Context, c policy.Caller, n NewItem, after 
 			}
 		}
 		// An agent account on the item's list is told, so it can claim the item
-		// as any member may. People see new list items on the list itself. A
+		// as any member may. People see new work group items on the work group itself. A
 		// workflow that starts each new item hands it to its first stage
 		// instead, so nobody else is told.
 		var notify []string
-		if n.ListID != "" {
+		if n.WorkGroupID != "" {
 			rows, err := tx.Query(ctx,
-				`SELECT user_id FROM collab.list_members WHERE tenant_id = $1 AND list_id = $2 AND user_id LIKE 'acc\_%'
-				   AND NOT EXISTS (SELECT 1 FROM collab.list_workflows w WHERE w.tenant_id = $1 AND w.list_id = $2 AND w.auto_start)`,
-				c.TenantID, n.ListID)
+				`SELECT user_id FROM collab.work_group_members WHERE tenant_id = $1 AND work_group_id = $2 AND user_id LIKE 'acc\_%'
+				   AND NOT EXISTS (SELECT 1 FROM collab.work_group_workflows w WHERE w.tenant_id = $1 AND w.work_group_id = $2 AND w.auto_start)`,
+				c.TenantID, n.WorkGroupID)
 			if err != nil {
-				return fmt.Errorf("read list agents: %w", err)
+				return fmt.Errorf("read work group agents: %w", err)
 			}
 			if notify, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
-				return fmt.Errorf("read list agents: %w", err)
+				return fmt.Errorf("read work group agents: %w", err)
 			}
 		}
 		if err := activity.Record(ctx, tx, c, activity.Change{ItemID: id, Kind: "item.created", Notify: notify}); err != nil {
@@ -346,7 +348,7 @@ func Lock(ctx context.Context, tx pgx.Tx, c policy.Caller, id string) (Item, pol
 }
 
 func relate(ctx context.Context, q policy.Querier, c policy.Caller, item Item) (Item, policy.Relation, error) {
-	relation, err := policy.RelationTo(ctx, q, c, item.ID, item.CreatorID, item.ListID)
+	relation, err := policy.RelationTo(ctx, q, c, item.ID, item.CreatorID, item.WorkGroupID)
 	if err != nil {
 		return Item{}, policy.Relation{}, err
 	}
@@ -407,12 +409,35 @@ func (s *Service) managed(ctx context.Context, c policy.Caller) ([]string, error
 // who can see their work.
 type Settings struct {
 	ManagerVisibility string `json:"manager_visibility"`
+	// QuestionWaitMinutes is how long a question to a person waits for an
+	// answer before it goes to the lead or the asker's manager, and
+	// AgentQuestionWaitMinutes the same for one to an agent account. Left
+	// out, they keep their value. See docs/questions.md.
+	QuestionWaitMinutes      int `json:"question_wait_minutes"`
+	AgentQuestionWaitMinutes int `json:"agent_question_wait_minutes"`
 }
+
+// Defaults and bounds of the question waits, in minutes.
+const (
+	defaultQuestionWait      = 24 * 60
+	defaultAgentQuestionWait = 60
+	minQuestionWait          = 5
+	maxQuestionWait          = 14 * 24 * 60
+)
 
 // Settings reads the tenant's settings.
 func (s *Service) Settings(ctx context.Context, tenantID string) (Settings, error) {
 	value, err := policy.ManagerVisibility(ctx, s.pool, tenantID)
-	return Settings{ManagerVisibility: value}, err
+	if err != nil {
+		return Settings{}, err
+	}
+	out := Settings{ManagerVisibility: value, QuestionWaitMinutes: defaultQuestionWait, AgentQuestionWaitMinutes: defaultAgentQuestionWait}
+	err = s.pool.QueryRow(ctx, "SELECT question_wait_minutes, agent_question_wait_minutes FROM collab.tenant_settings WHERE tenant_id = $1",
+		tenantID).Scan(&out.QuestionWaitMinutes, &out.AgentQuestionWaitMinutes)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return Settings{}, fmt.Errorf("read settings: %w", err)
+	}
+	return out, nil
 }
 
 // SetSettings changes the tenant's settings, and records the admin who did. The
@@ -421,17 +446,31 @@ func (s *Service) SetSettings(ctx context.Context, c policy.Caller, next Setting
 	if !policy.ValidVisibility(next.ManagerVisibility) {
 		return ErrInvalid
 	}
+	for _, wait := range []int{next.QuestionWaitMinutes, next.AgentQuestionWaitMinutes} {
+		if wait != 0 && (wait < minQuestionWait || wait > maxQuestionWait) {
+			return ErrInvalid
+		}
+	}
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx,
-			`INSERT INTO collab.tenant_settings (tenant_id, manager_visibility, updated_by) VALUES ($1, $2, $3)
-			 ON CONFLICT (tenant_id) DO UPDATE SET manager_visibility = $2, updated_by = $3, updated_at = now()`,
-			c.TenantID, next.ManagerVisibility, c.UserID)
+			`INSERT INTO collab.tenant_settings (tenant_id, manager_visibility, updated_by, question_wait_minutes, agent_question_wait_minutes)
+			 VALUES ($1, $2, $3, COALESCE(NULLIF($4, 0), $6), COALESCE(NULLIF($5, 0), $7))
+			 ON CONFLICT (tenant_id) DO UPDATE SET manager_visibility = $2, updated_by = $3, updated_at = now(),
+			   question_wait_minutes = COALESCE(NULLIF($4, 0), tenant_settings.question_wait_minutes),
+			   agent_question_wait_minutes = COALESCE(NULLIF($5, 0), tenant_settings.agent_question_wait_minutes)`,
+			c.TenantID, next.ManagerVisibility, c.UserID, next.QuestionWaitMinutes, next.AgentQuestionWaitMinutes,
+			defaultQuestionWait, defaultAgentQuestionWait)
 		if err != nil {
 			return fmt.Errorf("write settings: %w", err)
 		}
-		return activity.Record(ctx, tx, c, activity.Change{
-			Kind: "settings.changed", Detail: map[string]any{"manager_visibility": next.ManagerVisibility},
-		})
+		detail := map[string]any{"manager_visibility": next.ManagerVisibility}
+		if next.QuestionWaitMinutes != 0 {
+			detail["question_wait_minutes"] = next.QuestionWaitMinutes
+		}
+		if next.AgentQuestionWaitMinutes != 0 {
+			detail["agent_question_wait_minutes"] = next.AgentQuestionWaitMinutes
+		}
+		return activity.Record(ctx, tx, c, activity.Change{Kind: "settings.changed", Detail: detail})
 	})
 }
 
@@ -634,7 +673,7 @@ func RemoveDeparted(ctx context.Context, tx pgx.Tx, c policy.Caller, id string, 
 
 // Filter selects a page of the item list.
 type Filter struct {
-	View, Status, ListID, Cursor string
+	View, Status, WorkGroupID, Cursor string
 	// Query matches part of a title, ignoring case.
 	Query string
 	// DueFrom and DueBefore bound due_at, from inclusive and before exclusive.
@@ -666,11 +705,11 @@ func (s *Service) List(ctx context.Context, c policy.Caller, f Filter) ([]Item, 
 	view := ""
 	switch f.View {
 	case "":
-	case ViewList:
-		if f.ListID == "" {
+	case ViewWorkGroup:
+		if f.WorkGroupID == "" {
 			return nil, "", ErrInvalid
 		}
-		view = "AND i.list_id = " + arg(f.ListID)
+		view = "AND i.work_group_id = " + arg(f.WorkGroupID)
 	case ViewReports:
 		reports, err := s.managed(ctx, c)
 		if err != nil {
@@ -686,9 +725,11 @@ func (s *Service) List(ctx context.Context, c policy.Caller, f Filter) ([]Item, 
 		view = "AND EXISTS (SELECT 1 FROM collab.work_item_collaborators v WHERE v.tenant_id = i.tenant_id AND v.item_id = i.id AND v.user_id = $2)"
 	case ViewClaimable:
 		view = `AND i.status IN ('todo', 'doing')
-		   AND EXISTS (SELECT 1 FROM collab.list_members v WHERE v.tenant_id = i.tenant_id AND v.list_id = i.list_id AND v.user_id = $2)
-		   AND EXISTS (SELECT 1 FROM collab.lists l WHERE l.tenant_id = i.tenant_id AND l.id = i.list_id AND l.archived_at IS NULL)
+		   AND EXISTS (SELECT 1 FROM collab.work_group_members v WHERE v.tenant_id = i.tenant_id AND v.work_group_id = i.work_group_id AND v.user_id = $2)
+		   AND EXISTS (SELECT 1 FROM collab.work_groups l WHERE l.tenant_id = i.tenant_id AND l.id = i.work_group_id AND l.archived_at IS NULL)
 		   AND NOT EXISTS (SELECT 1 FROM collab.work_item_owners o WHERE o.tenant_id = i.tenant_id AND o.item_id = i.id)`
+	case ViewAsked:
+		view = "AND EXISTS (SELECT 1 FROM collab.questions v WHERE v.tenant_id = i.tenant_id AND v.item_id = i.id AND v.to_user_id = $2 AND v.state = 'open')"
 	default:
 		return nil, "", ErrInvalid
 	}
@@ -803,7 +844,7 @@ func (p Patch) apply(item *Item) ([]string, error) {
 
 // Update edits fields and status. A status of cancelled, in or out, needs the
 // right to cancel. Closing an item withdraws its pending offers and takes it
-// off its list's workflow.
+// off its work group's workflow.
 func (s *Service) Update(ctx context.Context, c policy.Caller, id string, p Patch) (Item, error) {
 	if p.Version < 1 {
 		return Item{}, ErrInvalid
@@ -973,7 +1014,7 @@ func (s *Service) StopOwning(ctx context.Context, c policy.Caller, id string) er
 		if !relation.Owner {
 			return policy.ErrForbidden
 		}
-		if len(item.Owners) == 1 && item.ListID == "" {
+		if len(item.Owners) == 1 && item.WorkGroupID == "" {
 			return ErrLastOwner
 		}
 		if _, err := tx.Exec(ctx, "DELETE FROM collab.work_item_owners WHERE tenant_id = $1 AND item_id = $2 AND user_id = $3",
@@ -991,7 +1032,7 @@ func (s *Service) StopOwning(ctx context.Context, c policy.Caller, id string) er
 	})
 }
 
-// Claim makes a list member the owner of an unowned item. The row lock means two
+// Claim makes a work group member the owner of an unowned item. The row lock means two
 // people claiming at once can't both win. Offers sent while it had no owner end
 // here, or one could later take the item from the person who claimed it.
 func (s *Service) Claim(ctx context.Context, c policy.Caller, id string) (Item, error) {
@@ -1039,10 +1080,10 @@ func (s *Service) Claim(ctx context.Context, c policy.Caller, id string) (Item, 
 	return item, nil
 }
 
-// SetList puts an item the caller owns on a shared list they're a member of,
-// or takes it off its list when listID is empty, so work made elsewhere, such
+// SetList puts an item the caller owns on a work group they're a member of,
+// or takes it off its work group when listID is empty, so work made elsewhere, such
 // as from a conversation, can join a team's list. An item on a workflow leaves
-// it, and its history says why. An item off a list keeps its owners.
+// it, and its history says why. An item off a work group keeps its owners.
 func (s *Service) SetList(ctx context.Context, c policy.Caller, id, listID string) (Item, error) {
 	var item Item
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -1059,30 +1100,30 @@ func (s *Service) SetList(ctx context.Context, c policy.Caller, id, listID strin
 		if locked.Participants() && listID != "" {
 			return ErrNotForType
 		}
-		if locked.ListID == listID {
+		if locked.WorkGroupID == listID {
 			item = locked
 			return nil
 		}
 		if listID != "" {
 			var open bool
 			err := tx.QueryRow(ctx,
-				`SELECT l.archived_at IS NULL FROM collab.lists l
-				 JOIN collab.list_members m ON m.tenant_id = l.tenant_id AND m.list_id = l.id AND m.user_id = $3
+				`SELECT l.archived_at IS NULL FROM collab.work_groups l
+				 JOIN collab.work_group_members m ON m.tenant_id = l.tenant_id AND m.work_group_id = l.id AND m.user_id = $3
 				 WHERE l.tenant_id = $1 AND l.id = $2 FOR KEY SHARE OF l`, c.TenantID, listID, c.UserID).Scan(&open)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return policy.ErrNotFound
 			}
 			if err != nil {
-				return fmt.Errorf("read list: %w", err)
+				return fmt.Errorf("read work group: %w", err)
 			}
 			if !open {
-				return ErrListArchived
+				return ErrWorkGroupArchived
 			}
 		}
 		if _, err := tx.Exec(ctx,
-			`UPDATE collab.work_items SET list_id = NULLIF($3, ''), stage = NULL, rounds = 0, version = version + 1, updated_at = now()
+			`UPDATE collab.work_items SET work_group_id = NULLIF($3, ''), stage = NULL, rounds = 0, version = version + 1, updated_at = now()
 			 WHERE tenant_id = $1 AND id = $2`, c.TenantID, id, listID); err != nil {
-			return fmt.Errorf("set list: %w", err)
+			return fmt.Errorf("set work group: %w", err)
 		}
 		notify, err := activity.PeopleOn(ctx, tx, c.TenantID, id)
 		if err != nil {
@@ -1090,13 +1131,13 @@ func (s *Service) SetList(ctx context.Context, c policy.Caller, id, listID strin
 		}
 		if locked.Stage != "" {
 			if err := activity.Record(ctx, tx, c, activity.Change{
-				ItemID: id, Kind: "workflow.left", Detail: map[string]any{"reason": "list_changed", "stage": locked.Stage}, Notify: notify,
+				ItemID: id, Kind: "workflow.left", Detail: map[string]any{"reason": "work_group_changed", "stage": locked.Stage}, Notify: notify,
 			}); err != nil {
 				return err
 			}
 		}
 		if err := activity.Record(ctx, tx, c, activity.Change{
-			ItemID: id, Kind: "item.list_changed", Detail: map[string]any{"list_id": listID, "from_list_id": locked.ListID}, Notify: notify,
+			ItemID: id, Kind: "item.work_group_changed", Detail: map[string]any{"work_group_id": listID, "from_work_group_id": locked.WorkGroupID}, Notify: notify,
 		}); err != nil {
 			return err
 		}
@@ -1218,12 +1259,12 @@ func (s *Service) AddComment(ctx context.Context, c policy.Caller, id, body stri
 		if err != nil {
 			return err
 		}
-		// A mention tells someone who can already read the item, such as a list
+		// A mention tells someone who can already read the item, such as a work group
 		// member who isn't on it. It never gives access: anyone else is left out.
 		detail := map[string]any{"comment_id": comment.ID}
 		var mentioned []string
 		for _, userID := range mentions {
-			relation, err := policy.RelationTo(ctx, tx, policy.Caller{TenantID: c.TenantID, UserID: userID}, id, item.CreatorID, item.ListID)
+			relation, err := policy.RelationTo(ctx, tx, policy.Caller{TenantID: c.TenantID, UserID: userID}, id, item.CreatorID, item.WorkGroupID)
 			if err != nil {
 				return err
 			}
@@ -1367,4 +1408,49 @@ func (s *Service) Comments(ctx context.Context, c policy.Caller, id, cursor stri
 		return comments, page.Encode(last.CreatedAt, last.ID), nil
 	}
 	return comments, "", nil
+}
+
+// Since is the comments on an item since a member last acted on it: the newest
+// limit of them, oldest first, how many more since then were left out, and how
+// many came before. "Last acted" is their latest event on the item; one who
+// never acted gets the newest. The caller can read the item.
+type Since struct {
+	Comments []Comment `json:"comments"`
+	LeftOut  int       `json:"left_out"`
+	Earlier  int       `json:"earlier"`
+	// After is when the member last acted on the item, if ever.
+	After *time.Time `json:"after,omitempty"`
+}
+
+// CommentsSince reads Since for userID.
+func (s *Service) CommentsSince(ctx context.Context, tenantID, itemID, userID string, limit int) (Since, error) {
+	var out Since
+	if err := s.pool.QueryRow(ctx,
+		"SELECT max(at) FROM collab.events WHERE tenant_id = $1 AND item_id = $2 AND actor_user_id = $3",
+		tenantID, itemID, userID).Scan(&out.After); err != nil {
+		return Since{}, fmt.Errorf("read last action: %w", err)
+	}
+	var total int
+	if err := s.pool.QueryRow(ctx,
+		`SELECT count(*) FILTER (WHERE $3::timestamptz IS NULL OR created_at > $3), count(*) FILTER (WHERE created_at <= $3)
+		 FROM collab.comments WHERE tenant_id = $1 AND item_id = $2 AND deleted_at IS NULL`,
+		tenantID, itemID, out.After).Scan(&total, &out.Earlier); err != nil {
+		return Since{}, fmt.Errorf("count comments: %w", err)
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT * FROM (SELECT id, author_id, body, created_at FROM collab.comments
+		   WHERE tenant_id = $1 AND item_id = $2 AND deleted_at IS NULL AND ($3::timestamptz IS NULL OR created_at > $3)
+		   ORDER BY created_at DESC, id DESC LIMIT $4) newest ORDER BY created_at, id`,
+		tenantID, itemID, out.After, limit)
+	if err != nil {
+		return Since{}, fmt.Errorf("list comments: %w", err)
+	}
+	if out.Comments, err = pgx.CollectRows(rows, pgx.RowToStructByPos[Comment]); err != nil {
+		return Since{}, fmt.Errorf("list comments: %w", err)
+	}
+	if out.Comments == nil {
+		out.Comments = []Comment{}
+	}
+	out.LeftOut = total - len(out.Comments)
+	return out, nil
 }

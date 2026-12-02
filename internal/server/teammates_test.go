@@ -99,7 +99,7 @@ func toolNames(t *testing.T, url, token string) []string {
 func TestOnlyATeammateSendsThroughTools(t *testing.T) {
 	h := newHarness(t)
 	ts := h.teammateServer()
-	// The list is the same for everyone, as the ontology contract has it:
+	// The work group is the same for everyone, as the ontology contract has it:
 	// the generated tools, two of collab's own, and a teammate's, which say so.
 	names := toolNames(t, ts.URL, "")
 	for _, token := range []string{"agent-assistant", "teammate:acc_lead"} {
@@ -139,7 +139,7 @@ func TestWhoMayOfferWorkToATeammate(t *testing.T) {
 	// Only a module admin sets the intake, and only for an agent account.
 	h.wantError("ada", "PUT", "/v1/admin/agents/acc_lead/intake", map[string]any{"everyone": true}, http.StatusForbidden, "forbidden")
 	h.wantError("eve", "PUT", "/v1/admin/agents/bob/intake", map[string]any{"everyone": true}, http.StatusNotFound, "not_found")
-	h.wantError("eve", "PUT", "/v1/admin/agents/acc_lead/intake", map[string]any{"lists": []string{"lst_nope"}}, http.StatusBadRequest, "invalid_request")
+	h.wantError("eve", "PUT", "/v1/admin/agents/acc_lead/intake", map[string]any{"work_groups": []string{"lst_nope"}}, http.StatusBadRequest, "invalid_request")
 
 	// A unit takes work from members of the units beneath it too.
 	h.org.mu.Lock()
@@ -148,9 +148,9 @@ func TestWhoMayOfferWorkToATeammate(t *testing.T) {
 	h.org.members[acme+"/ada"] = m
 	h.org.mu.Unlock()
 	// An admin names lists by their names, though not on them; nobody else reads them.
-	team := h.want("ada", "POST", "/v1/lists", map[string]any{"name": "Payments"}, http.StatusCreated)["id"].(string)
-	h.wantError("ada", "GET", "/v1/admin/intake-lists", nil, http.StatusForbidden, "forbidden")
-	named := h.want("eve", "GET", "/v1/admin/intake-lists", nil, http.StatusOK)["lists"].([]any)
+	team := h.want("ada", "POST", "/v1/work-groups", map[string]any{"name": "Payments"}, http.StatusCreated)["id"].(string)
+	h.wantError("ada", "GET", "/v1/admin/intake-work-groups", nil, http.StatusForbidden, "forbidden")
+	named := h.want("eve", "GET", "/v1/admin/intake-work-groups", nil, http.StatusOK)["work_groups"].([]any)
 	if len(named) != 1 || named[0].(map[string]any)["id"] != team || named[0].(map[string]any)["name"] != "Payments" {
 		t.Errorf("intake lists: %v", named)
 	}
@@ -383,11 +383,12 @@ func TestAnItemsFormerHolderIsToldNotWoken(t *testing.T) {
 func TestATeammateClaimsFromItsList(t *testing.T) {
 	h := newHarness(t)
 	ts := h.teammateServer()
-	list := h.want("ada", "POST", "/v1/lists", map[string]any{"name": "Leads"}, http.StatusCreated)["id"].(string)
-	h.want("ada", "PUT", "/v1/lists/"+list+"/members/acc_lead", map[string]any{"role": "member"}, http.StatusNoContent)
+	list := h.want("ada", "POST", "/v1/work-groups", map[string]any{"name": "Leads"}, http.StatusCreated)["id"].(string)
+	h.want("ada", "PUT", "/v1/work-groups/"+list+"/members/acc_lead", map[string]any{"role": "member"}, http.StatusNoContent)
 	h.clearOutbox()
-	item := h.want("ada", "POST", "/v1/work-items", map[string]any{"title": "New lead", "list_id": list, "unowned": true}, http.StatusCreated)["id"].(string)
-	if got := h.outbox(); len(got) != 1 || got[0].kind != "list.item_added" || got[0].forUser != "acc_lead" {
+	item := h.want("ada", "POST", "/v1/work-items", map[string]any{"title": "New lead", "work_group_id": list, "unowned": true}, http.StatusCreated)["id"].(string)
+	// Until remove-list-aliases, intakes made before the rename get the old kind too.
+	if got := h.outbox(); len(got) != 2 || got[0].kind != "work_group.item_added" || got[1].kind != "list.item_added" || got[0].forUser != "acc_lead" || got[1].forUser != "acc_lead" {
 		t.Fatalf("outbox: %+v", got)
 	}
 	if r := call(t, ts.URL, "teammate:acc_lead", "work_claim", map[string]any{"id": item}); r.failed {

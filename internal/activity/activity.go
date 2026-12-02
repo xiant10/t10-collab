@@ -22,7 +22,7 @@ import (
 	"t10-collab/internal/policy"
 )
 
-// Change is one thing that happened to an item, or to a list or setting if
+// Change is one thing that happened to an item, or to a work group or setting if
 // ItemID is empty.
 type Change struct {
 	ItemID string
@@ -70,7 +70,13 @@ func Record(ctx context.Context, tx pgx.Tx, c policy.Caller, ch Change) error {
 		if !ok || !people.IsAgentID(userID) {
 			continue
 		}
-		if ch.ItemID != "" && !mentioned(ch.Detail, userID) {
+		// A question's event wakes only the one it's for, holding the item or
+		// not: the one asked, or the asker when it's answered.
+		key, direct := directEvents[ch.Kind]
+		if direct && ch.Detail[key] != userID {
+			continue
+		}
+		if ch.ItemID != "" && !direct && !mentioned(ch.Detail, userID) {
 			handed, err := handedOn(ctx, tx, c.TenantID, ch.ItemID, userID)
 			if err != nil {
 				return err
@@ -88,12 +94,18 @@ func Record(ctx context.Context, tx pgx.Tx, c policy.Caller, ch Change) error {
 			// two passing an item, so either count stops the firing.
 			hops = max(sends, comments)
 		}
-		_, err = tx.Exec(ctx,
-			`INSERT INTO collab.outbox (tenant_id, id, event_id, kind, item_id, for_user_id, actor_user_id, cause_grant_id, cause_chain, hops)
-			 VALUES ($1, $2, $3, $4, NULLIF($5, ''), $6, $7, NULLIF($8, ''), $9, $10)`,
-			c.TenantID, ids.New("obx"), eventID, kind, ch.ItemID, userID, c.UserID, c.GrantID, causeChain(c), max(hops, 0))
-		if err != nil {
-			return fmt.Errorf("write outbox: %w", err)
+		kinds := []string{kind}
+		if old, ok := OldAgentEvents[kind]; ok {
+			kinds = append(kinds, old)
+		}
+		for _, kind := range kinds {
+			_, err = tx.Exec(ctx,
+				`INSERT INTO collab.outbox (tenant_id, id, event_id, kind, item_id, for_user_id, actor_user_id, cause_grant_id, cause_chain, hops)
+				 VALUES ($1, $2, $3, $4, NULLIF($5, ''), $6, $7, NULLIF($8, ''), $9, $10)`,
+				c.TenantID, ids.New("obx"), eventID, kind, ch.ItemID, userID, c.UserID, c.GrantID, causeChain(c), max(hops, 0))
+			if err != nil {
+				return fmt.Errorf("write outbox: %w", err)
+			}
 		}
 	}
 	return nil
@@ -109,8 +121,26 @@ var AgentEvents = map[string]string{
 	"offer.accepted":  "work.accepted",
 	"offer.declined":  "work.declined",
 	"comment.added":   "work.commented",
-	"item.created":    "list.item_added",
+	"item.created":    "work_group.item_added",
 	"workflow.moved":  "work.assigned",
+	// Questions: see docs/questions.md.
+	"question.asked":       "work.asked",
+	"question.readdressed": "work.asked",
+	"question.answered":    "work.answered",
+}
+
+// OldAgentEvents are kinds also sent under their old name for one release, so
+// intake automations made before rename-list-to-work-group keep firing. An
+// automation subscribes to one name or the other, never both. Removed by
+// remove-list-aliases.
+var OldAgentEvents = map[string]string{"work_group.item_added": "list.item_added"}
+
+// directEvents are the changes that wake only one agent account, named by
+// this key of their detail, whatever its place on the item.
+var directEvents = map[string]string{
+	"question.asked":       "to",
+	"question.readdressed": "to",
+	"question.answered":    "asker",
 }
 
 // mentioned says whether a comment's detail mentions userID.
@@ -146,11 +176,12 @@ func handedOn(ctx context.Context, tx pgx.Tx, tenantID, itemID, userID string) (
 }
 
 // AgentHops counts the sends and the comments agent accounts made on an item
-// since a person last acted on it, or it last moved along its list's workflow:
+// since a person last acted on it, or it last moved along its work group's workflow:
 // that route is a person's, and its rounds bound its loops. Comments count
 // once per run, by the grant they were made with, so an agent that writes
 // several in one run takes one hop. The sweep is nobody, so it neither counts
-// nor resets.
+// nor resets. Questions and answers neither count nor reset: they don't pass
+// the item on, and each asker has its own limit (docs/questions.md).
 func AgentHops(ctx context.Context, q interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }, tenantID, itemID string) (sends, comments int, err error) {
@@ -162,7 +193,8 @@ func AgentHops(ctx context.Context, q interface {
 		   AND e.actor_user_id LIKE 'acc\_%'
 		   AND e.seq > COALESCE((SELECT max(p.seq) FROM collab.events p
 		                         WHERE p.tenant_id = $1 AND p.item_id = $2
-		                           AND ((p.actor_user_id NOT LIKE 'acc\_%' AND p.actor_user_id <> $3) OR p.kind = 'workflow.moved')), 0)`,
+		                           AND ((p.actor_user_id NOT LIKE 'acc\_%' AND p.actor_user_id <> $3 AND p.kind NOT LIKE 'question.%')
+		                                OR p.kind = 'workflow.moved')), 0)`,
 		tenantID, itemID, policy.System).Scan(&sends, &comments)
 	if err != nil {
 		return 0, 0, fmt.Errorf("count agent hops: %w", err)
@@ -222,8 +254,8 @@ func target(e Event) string {
 	if e.ItemID != "" {
 		return "collab:work_item:" + e.ItemID
 	}
-	if listID, ok := e.Detail["list_id"].(string); ok && listID != "" {
-		return "collab:list:" + listID
+	if listID, ok := e.Detail["work_group_id"].(string); ok && listID != "" {
+		return "collab:work_group:" + listID
 	}
 	return ""
 }

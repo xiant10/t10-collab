@@ -147,6 +147,39 @@ func (s *Service) AddLink(ctx context.Context, c policy.Caller, id string, n New
 	return link, nil
 }
 
+// AddLinkIn adds a link inside a transaction that already holds the item's
+// lock and checked the caller's right, such as a workflow move with a link in
+// its output. A URL the item already links to, or one past the item's limit,
+// is left out.
+func AddLinkIn(ctx context.Context, tx pgx.Tx, c policy.Caller, itemID string, n NewLink) error {
+	n, err := n.check()
+	if err != nil {
+		// The title came from the stage's field; the URL was checked with the output.
+		n.Title = ""
+		if n, err = n.check(); err != nil {
+			return nil
+		}
+	}
+	var exists bool
+	var count int
+	if err := tx.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM collab.work_item_links WHERE tenant_id = $1 AND item_id = $2 AND url = $3),
+		        (SELECT count(*) FROM collab.work_item_links WHERE tenant_id = $1 AND item_id = $2)`,
+		c.TenantID, itemID, n.URL).Scan(&exists, &count); err != nil {
+		return fmt.Errorf("read links: %w", err)
+	}
+	if exists || count >= maxLinks {
+		return nil
+	}
+	link := Link{ID: ids.New("lnk"), URL: n.URL, Title: n.Title, Kind: n.Kind, AddedBy: c.UserID}
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO collab.work_item_links (tenant_id, id, item_id, url, title, kind, added_by) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		c.TenantID, link.ID, itemID, link.URL, link.Title, link.Kind, c.UserID); err != nil {
+		return fmt.Errorf("insert link: %w", err)
+	}
+	return recordLink(ctx, tx, c, itemID, "link.added", link)
+}
+
 // RemoveLink removes a link from an item, for anyone who may edit it.
 func (s *Service) RemoveLink(ctx context.Context, c policy.Caller, id, linkID string) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {

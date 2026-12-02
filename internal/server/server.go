@@ -22,13 +22,14 @@ import (
 	"github.com/xiant10/t10-modkit/people"
 
 	"t10-collab/internal/activity"
-	"t10-collab/internal/lists"
 	"t10-collab/internal/offers"
 	"t10-collab/internal/ontology"
 	"t10-collab/internal/policy"
+	"t10-collab/internal/questions"
 	"t10-collab/internal/roles"
 	"t10-collab/internal/telemetry"
 	"t10-collab/internal/types"
+	"t10-collab/internal/workgroups"
 	"t10-collab/internal/workitems"
 	"t10-collab/verifier"
 )
@@ -56,7 +57,13 @@ var manifest = map[string]any{
 	"id": "collab", "api_version": 1, "action_prefix": "work", "enabled": true, "features": []string{"attention", "item_types", "ontology", "auto_apply"},
 	// trigger_events are the kinds this posts to t10-automations, each about one
 	// agent account, which an automation can fire on.
-	"trigger_events": []string{"work.offered", "work.assigned", "work.accepted", "work.declined", "work.commented", "list.item_added"},
+	"trigger_events": []string{
+		"work.offered", "work.assigned", "work.accepted", "work.declined", "work.commented", "work_group.item_added",
+		// Until remove-list-aliases, for intakes made before the rename.
+		"list.item_added",
+		// A question to the agent, and the answer to one it asked: docs/questions.md.
+		"work.asked", "work.answered",
+	},
 }
 
 // Verifier checks a bearer token.
@@ -83,12 +90,14 @@ type Deps struct {
 	Verifier Verifier
 	Org      Org
 	// Admins, when nil, leaves collab's admin routes to tenant admins.
-	Admins   Admins
-	Items    *workitems.Service
-	Offers   *offers.Service
-	Lists    *lists.Service
-	Activity *activity.Service
-	Types    *types.Store
+	Admins     Admins
+	Items      *workitems.Service
+	Offers     *offers.Service
+	WorkGroups *workgroups.Service
+	Activity   *activity.Service
+	Types      *types.Store
+	// Questions, when nil, is built from the rest.
+	Questions *questions.Service
 	// Docs, when set, serves this repo's docs at /docs/mcp. See Docs.
 	Docs http.Handler
 }
@@ -102,6 +111,9 @@ type Server struct {
 // New builds a Server.
 func New(d Deps) *Server {
 	s := &Server{Deps: d}
+	if s.Questions == nil && d.Pool != nil && d.Items != nil && d.Offers != nil {
+		s.Questions = questions.NewService(d.Pool, d.Org, d.Items, d.Offers)
+	}
 	s.ontology = s.newOntology()
 	return s
 }
@@ -127,7 +139,7 @@ func (s *Server) routes() []route {
 		{"GET", "/v1/work-items/{id}/events", policy.ActionRead, s.handleItemEvents},
 		{"POST", "/v1/work-items/{id}/claim", policy.ActionWrite, s.handleClaim},
 		{"POST", "/v1/work-items/{id}/transition", policy.ActionWrite, s.handleTransition},
-		{"PUT", "/v1/work-items/{id}/list", policy.ActionWrite, s.handleSetList},
+		{"PUT", "/v1/work-items/{id}/work-group", policy.ActionWrite, s.handleSetWorkGroup},
 		{"DELETE", "/v1/work-items/{id}/owners/me", policy.ActionWrite, s.handleStopOwning},
 		{"PUT", "/v1/work-items/{id}/collaborators/{user}", policy.ActionWrite, s.handleAddCollaborator},
 		{"DELETE", "/v1/work-items/{id}/collaborators/{user}", policy.ActionWrite, s.handleRemoveCollaborator},
@@ -138,22 +150,30 @@ func (s *Server) routes() []route {
 		{"POST", "/v1/work-items/{id}/send", policy.ActionSend, s.handleSend},
 		{"POST", "/v1/work-items/{id}/advance", policy.ActionSend, s.handleAdvance},
 		{"POST", "/v1/work-items/{id}/stage", policy.ActionSend, s.handlePutAtStage},
+		{"GET", "/v1/work-items/{id}/handoffs", policy.ActionRead, s.handleHandoffs},
+		{"GET", "/v1/work-items/{id}/brief", policy.ActionRead, s.handleBrief},
+		{"GET", "/v1/work-items/{id}/questions", policy.ActionRead, s.handleListQuestions},
+		{"POST", "/v1/work-items/{id}/questions", policy.ActionSend, s.handleAsk},
+		{"POST", "/v1/questions/{id}/answer", policy.ActionWrite, s.handleAnswer},
+		{"DELETE", "/v1/questions/{id}", policy.ActionSend, s.handleWithdrawQuestion},
 
 		{"GET", "/v1/offers", policy.ActionRead, s.handleListOffers},
 		{"POST", "/v1/offers/{id}/accept", policy.ActionSend, s.handleAccept},
 		{"POST", "/v1/offers/{id}/decline", policy.ActionSend, s.handleDecline},
 		{"POST", "/v1/offers/{id}/withdraw", policy.ActionSend, s.handleWithdraw},
 
-		{"GET", "/v1/lists", policy.ActionRead, s.handleListLists},
-		{"POST", "/v1/lists", policy.ActionWrite, s.handleCreateList},
-		{"GET", "/v1/lists/{id}", policy.ActionRead, s.handleGetList},
-		{"PATCH", "/v1/lists/{id}", policy.ActionWrite, s.handleUpdateList},
-		{"PUT", "/v1/lists/{id}/members/{user}", policy.ActionWrite, s.handlePutListMember},
-		{"DELETE", "/v1/lists/{id}/members/{user}", policy.ActionWrite, s.handleRemoveListMember},
-		{"PUT", "/v1/lists/{id}/workflow", policy.ActionWrite, s.handleSetWorkflow},
-		{"DELETE", "/v1/lists/{id}/workflow", policy.ActionWrite, s.handleRemoveWorkflow},
-		{"PUT", "/v1/lists/{id}/holding", policy.ActionWrite, s.handleHolding(true)},
-		{"DELETE", "/v1/lists/{id}/holding", policy.ActionWrite, s.handleHolding(false)},
+		{"GET", "/v1/work-groups", policy.ActionRead, s.handleListWorkGroups},
+		{"POST", "/v1/work-groups", policy.ActionWrite, s.handleCreateWorkGroup},
+		{"GET", "/v1/work-groups/{id}", policy.ActionRead, s.handleGetWorkGroup},
+		{"PATCH", "/v1/work-groups/{id}", policy.ActionWrite, s.handleUpdateWorkGroup},
+		{"PUT", "/v1/work-groups/{id}/members/{user}", policy.ActionWrite, s.handlePutWorkGroupMember},
+		{"DELETE", "/v1/work-groups/{id}/members/{user}", policy.ActionWrite, s.handleRemoveWorkGroupMember},
+		{"PUT", "/v1/work-groups/{id}/workflow", policy.ActionWrite, s.handleSetWorkflow},
+		{"DELETE", "/v1/work-groups/{id}/workflow", policy.ActionWrite, s.handleRemoveWorkflow},
+		{"PUT", "/v1/work-groups/{id}/charter", policy.ActionWrite, s.handleSetCharter},
+		{"DELETE", "/v1/work-groups/{id}/charter", policy.ActionWrite, s.handleClearCharter},
+		{"PUT", "/v1/work-groups/{id}/holding", policy.ActionWrite, s.handleHolding(true)},
+		{"DELETE", "/v1/work-groups/{id}/holding", policy.ActionWrite, s.handleHolding(false)},
 
 		{"GET", "/v1/types", policy.ActionRead, s.handleListTypes},
 
@@ -167,11 +187,11 @@ func (s *Server) routes() []route {
 		{"PUT", "/v1/admin/settings", policy.ActionWrite, s.handlePutSettings},
 		{"GET", "/v1/admin/departures", policy.ActionRead, s.handleItemQueue},
 		{"POST", "/v1/admin/departures/{item}/reassign", policy.ActionWrite, s.handleReassign},
-		{"GET", "/v1/admin/departures/lists", policy.ActionRead, s.handleListQueue},
-		{"POST", "/v1/admin/departures/lists/{id}/owner", policy.ActionWrite, s.handleSetListOwner},
+		{"GET", "/v1/admin/departures/work-groups", policy.ActionRead, s.handleWorkGroupQueue},
+		{"POST", "/v1/admin/departures/work-groups/{id}/owner", policy.ActionWrite, s.handleSetWorkGroupOwner},
 		{"GET", "/v1/admin/agents/{user}/intake", policy.ActionRead, s.handleGetIntake},
 		{"PUT", "/v1/admin/agents/{user}/intake", policy.ActionWrite, s.handlePutIntake},
-		{"GET", "/v1/admin/intake-lists", policy.ActionRead, s.handleIntakeLists},
+		{"GET", "/v1/admin/intake-work-groups", policy.ActionRead, s.handleIntakeWorkGroups},
 	}
 }
 
@@ -207,7 +227,7 @@ func (s *Server) Handler() http.Handler {
 		// Every method, so the handler answers 405 for the ones it doesn't take.
 		mux.Handle(docsmcp.Route, telemetry.Wrap("POST "+docsmcp.Route, s.Docs))
 	}
-	return logged(mux)
+	return logged(aliases(mux))
 }
 
 // guard admits a person's token only. The tenant comes from the token, and a
@@ -451,6 +471,13 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, into any) bool {
 // failure maps a domain error to a response. Anything unknown is logged and
 // answers 500, with no detail for the caller.
 func failure(w http.ResponseWriter, r *http.Request, err error) {
+	var bad *offers.OutputError
+	if errors.As(err, &bad) {
+		// The fields are the stage's own keys, so a form can show each beside
+		// its field.
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "output_invalid", "message": bad.Error(), "fields": bad.Fields})
+		return
+	}
 	status, code, message := classify(err)
 	if status == http.StatusInternalServerError {
 		slog.Error("request failed", "route", r.Pattern, "error", err)
@@ -461,6 +488,10 @@ func failure(w http.ResponseWriter, r *http.Request, err error) {
 // classify names a domain error for a caller. Messages are fixed text, so they
 // never carry a record's words.
 func classify(err error) (status int, code, message string) {
+	var bad *offers.OutputError
+	if errors.As(err, &bad) {
+		return http.StatusBadRequest, "output_invalid", bad.Error()
+	}
 	for _, m := range []struct {
 		target error
 		status int
@@ -478,7 +509,7 @@ func classify(err error) (status int, code, message string) {
 		{workitems.ErrAlreadyOwner, http.StatusConflict, "already_owner"},
 		{workitems.ErrAlreadyOwned, http.StatusConflict, "already_owned"},
 		{workitems.ErrClosed, http.StatusConflict, "item_closed"},
-		{workitems.ErrListArchived, http.StatusConflict, "list_archived"},
+		{workitems.ErrWorkGroupArchived, http.StatusConflict, "work_group_archived"},
 		{workitems.ErrTooManyLinks, http.StatusConflict, "too_many_links"},
 		{workitems.ErrNotForType, http.StatusConflict, "not_for_type"},
 		{workitems.ErrMoveNotAllowed, http.StatusConflict, "transition_not_allowed"},
@@ -486,13 +517,14 @@ func classify(err error) (status int, code, message string) {
 		{offers.ErrTypedNotOnWorkflow, http.StatusConflict, "typed_item_not_on_workflow"},
 		{types.ErrInvalid, http.StatusBadRequest, "invalid_request"},
 		{types.ErrUnknown, http.StatusUnprocessableEntity, "unknown_type"},
-		{lists.ErrInvalid, http.StatusBadRequest, "invalid_request"},
-		{lists.ErrBadPerson, http.StatusUnprocessableEntity, "invalid_recipient"},
-		{lists.ErrBadUnit, http.StatusUnprocessableEntity, "invalid_unit"},
-		{lists.ErrLastOwner, http.StatusConflict, "last_list_owner"},
-		{lists.ErrManagedByUnit, http.StatusConflict, "managed_by_unit"},
-		{lists.ErrNotOnList, http.StatusUnprocessableEntity, "not_on_list"},
-		{lists.ErrHolderNotAccepting, http.StatusUnprocessableEntity, "holder_not_accepting"},
+		{workgroups.ErrInvalid, http.StatusBadRequest, "invalid_request"},
+		{workgroups.ErrBadPerson, http.StatusUnprocessableEntity, "invalid_recipient"},
+		{workgroups.ErrBadUnit, http.StatusUnprocessableEntity, "invalid_unit"},
+		{workgroups.ErrLastOwner, http.StatusConflict, "last_work_group_owner"},
+		{workgroups.ErrManagedByUnit, http.StatusConflict, "managed_by_unit"},
+		{workgroups.ErrNotOnWorkGroup, http.StatusUnprocessableEntity, "not_on_work_group"},
+		{workgroups.ErrHolderNotAccepting, http.StatusUnprocessableEntity, "holder_not_accepting"},
+		{workgroups.ErrBadOutputs, http.StatusBadRequest, "invalid_workflow"},
 		{offers.ErrNotOnWorkflow, http.StatusConflict, "not_on_workflow"},
 		{offers.ErrNoWayBack, http.StatusConflict, "no_way_back"},
 		{offers.ErrCantSkip, http.StatusConflict, "cant_skip"},
@@ -504,6 +536,10 @@ func classify(err error) (status int, code, message string) {
 		{offers.ErrRateLimited, http.StatusTooManyRequests, "rate_limited"},
 		{offers.ErrNotAccepting, http.StatusForbidden, "not_accepting"},
 		{offers.ErrNoManager, http.StatusConflict, "agent_loop"},
+		{questions.ErrInvalid, http.StatusBadRequest, "invalid_request"},
+		{questions.ErrQuestionOpen, http.StatusConflict, "question_open"},
+		{questions.ErrLimit, http.StatusTooManyRequests, "question_limit"},
+		{questions.ErrNotOpen, http.StatusConflict, "not_open"},
 		{people.ErrUnavailable, http.StatusServiceUnavailable, "org_unavailable"},
 		{people.ErrNotFound, http.StatusNotFound, "not_found"},
 	} {
@@ -563,7 +599,7 @@ func (s *Server) handleListItems(w http.ResponseWriter, r *http.Request, c polic
 	}
 	q := r.URL.Query()
 	f := workitems.Filter{
-		View: q.Get("view"), Status: q.Get("status"), ListID: q.Get("list"), Query: q.Get("q"), Cursor: q.Get("cursor"), Limit: n,
+		View: q.Get("view"), Status: q.Get("status"), WorkGroupID: q.Get("work_group"), Query: q.Get("q"), Cursor: q.Get("cursor"), Limit: n,
 		Type: q.Get("type"), Module: q.Get("module"), Subject: q.Get("subject"),
 	}
 	for key, into := range map[string]**time.Time{"due_from": &f.DueFrom, "due_before": &f.DueBefore} {
@@ -621,27 +657,35 @@ func (s *Server) handleGetItem(w http.ResponseWriter, r *http.Request, c policy.
 		failure(w, r, err)
 		return
 	}
+	// Who is waited on: the item's open questions.
+	asked, err := s.Questions.Open(r.Context(), c.TenantID, item.ID)
+	if err != nil {
+		failure(w, r, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, struct {
 		workitems.Item
-		Can           policy.Can          `json:"can"`
-		Moves         []workitems.Move    `json:"moves"`
-		PendingOffers []offers.Offer      `json:"pending_offers"`
-		Working       []workitems.Working `json:"working"`
-		Mention       *workitems.Mention  `json:"mention,omitempty"`
-		Workflow      *offers.Place       `json:"workflow,omitempty"`
-	}{item, relation.Can(item.Closed()), moves, pending, working, mention, place})
+		Can           policy.Can           `json:"can"`
+		Moves         []workitems.Move     `json:"moves"`
+		PendingOffers []offers.Offer       `json:"pending_offers"`
+		Working       []workitems.Working  `json:"working"`
+		Mention       *workitems.Mention   `json:"mention,omitempty"`
+		Workflow      *offers.Place        `json:"workflow,omitempty"`
+		Questions     []questions.Question `json:"questions"`
+	}{item, relation.Can(item.Closed()), moves, pending, working, mention, place, asked})
 }
 
 func (s *Server) handleAdvance(w http.ResponseWriter, r *http.Request, c policy.Caller) {
 	var req struct {
-		Result string `json:"result"`
-		Note   string `json:"note"`
-		To     string `json:"to"`
+		Result string         `json:"result"`
+		Note   string         `json:"note"`
+		To     string         `json:"to"`
+		Output map[string]any `json:"output"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	item, err := s.Offers.Advance(r.Context(), c, r.PathValue("id"), req.Result, req.Note, req.To)
+	item, err := s.Offers.Advance(r.Context(), c, r.PathValue("id"), req.Result, req.Note, req.To, req.Output)
 	if err != nil {
 		failure(w, r, err)
 		return
@@ -860,28 +904,29 @@ func (s *Server) handleWithdraw(w http.ResponseWriter, r *http.Request, c policy
 	writeJSON(w, http.StatusOK, offer)
 }
 
-func (s *Server) handleListLists(w http.ResponseWriter, r *http.Request, c policy.Caller) {
+func (s *Server) handleListWorkGroups(w http.ResponseWriter, r *http.Request, c policy.Caller) {
 	n, ok := limit(w, r)
 	if !ok {
 		return
 	}
 	q := r.URL.Query()
-	found, next, err := s.Lists.Mine(r.Context(), c, q.Get("archived") == "true", q.Get("cursor"), n)
+	found, next, err := s.WorkGroups.Mine(r.Context(), c, q.Get("archived") == "true", q.Get("cursor"), n)
 	if err != nil {
 		failure(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"lists": found, "next_cursor": next})
+	writeJSON(w, http.StatusOK, map[string]any{"work_groups": found, "next_cursor": next})
 }
 
-func (s *Server) handleCreateList(w http.ResponseWriter, r *http.Request, c policy.Caller) {
+func (s *Server) handleCreateWorkGroup(w http.ResponseWriter, r *http.Request, c policy.Caller) {
 	var req struct {
-		Name string `json:"name"`
+		Name      string `json:"name"`
+		ClientRef string `json:"client_ref"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	list, err := s.Lists.Create(r.Context(), c, req.Name)
+	list, err := s.WorkGroups.Create(r.Context(), c, req.Name, req.ClientRef)
 	if err != nil {
 		failure(w, r, err)
 		return
@@ -889,8 +934,8 @@ func (s *Server) handleCreateList(w http.ResponseWriter, r *http.Request, c poli
 	writeJSON(w, http.StatusCreated, list)
 }
 
-func (s *Server) handleGetList(w http.ResponseWriter, r *http.Request, c policy.Caller) {
-	list, err := s.Lists.Read(r.Context(), c, r.PathValue("id"))
+func (s *Server) handleGetWorkGroup(w http.ResponseWriter, r *http.Request, c policy.Caller) {
+	list, err := s.WorkGroups.Read(r.Context(), c, r.PathValue("id"))
 	if err != nil {
 		failure(w, r, err)
 		return
@@ -899,11 +944,11 @@ func (s *Server) handleGetList(w http.ResponseWriter, r *http.Request, c policy.
 }
 
 func (s *Server) handleSetWorkflow(w http.ResponseWriter, r *http.Request, c policy.Caller) {
-	var in lists.WorkflowInput
+	var in workgroups.WorkflowInput
 	if !decodeJSON(w, r, &in) {
 		return
 	}
-	wf, err := s.Lists.SetWorkflow(r.Context(), c, r.PathValue("id"), in)
+	wf, err := s.WorkGroups.SetWorkflow(r.Context(), c, r.PathValue("id"), in)
 	if err != nil {
 		failure(w, r, err)
 		return
@@ -911,11 +956,11 @@ func (s *Server) handleSetWorkflow(w http.ResponseWriter, r *http.Request, c pol
 	writeJSON(w, http.StatusOK, wf)
 }
 
-// handleSetList puts an item on a list, or takes it off, and starts it there
-// when the list's workflow starts each new item.
-func (s *Server) handleSetList(w http.ResponseWriter, r *http.Request, c policy.Caller) {
+// handleSetWorkGroup puts an item on a work group, or takes it off, and starts it there
+// when the work group's workflow starts each new item.
+func (s *Server) handleSetWorkGroup(w http.ResponseWriter, r *http.Request, c policy.Caller) {
 	var req struct {
-		ListID string `json:"list_id"`
+		WorkGroupID string `json:"work_group_id"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
@@ -925,8 +970,8 @@ func (s *Server) handleSetList(w http.ResponseWriter, r *http.Request, c policy.
 		failure(w, r, err)
 		return
 	}
-	item, err := s.Items.SetList(r.Context(), c, r.PathValue("id"), req.ListID)
-	if err == nil && item.ListID != before.ListID {
+	item, err := s.Items.SetList(r.Context(), c, r.PathValue("id"), req.WorkGroupID)
+	if err == nil && item.WorkGroupID != before.WorkGroupID {
 		item, err = s.Offers.StartJoined(r.Context(), c, item)
 	}
 	if err != nil {
@@ -936,11 +981,11 @@ func (s *Server) handleSetList(w http.ResponseWriter, r *http.Request, c policy.
 	writeJSON(w, http.StatusOK, item)
 }
 
-// handleHolding is the caller agreeing to hold stages of a list's workflow, or
+// handleHolding is the caller agreeing to hold stages of a work group's workflow, or
 // no longer.
 func (s *Server) handleHolding(agree bool) handler {
 	return func(w http.ResponseWriter, r *http.Request, c policy.Caller) {
-		if err := s.Lists.SetHolding(r.Context(), c, r.PathValue("id"), agree); err != nil {
+		if err := s.WorkGroups.SetHolding(r.Context(), c, r.PathValue("id"), agree); err != nil {
 			failure(w, r, err)
 			return
 		}
@@ -949,19 +994,19 @@ func (s *Server) handleHolding(agree bool) handler {
 }
 
 func (s *Server) handleRemoveWorkflow(w http.ResponseWriter, r *http.Request, c policy.Caller) {
-	if err := s.Lists.RemoveWorkflow(r.Context(), c, r.PathValue("id")); err != nil {
+	if err := s.WorkGroups.RemoveWorkflow(r.Context(), c, r.PathValue("id")); err != nil {
 		failure(w, r, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (s *Server) handleUpdateList(w http.ResponseWriter, r *http.Request, c policy.Caller) {
-	var patch lists.Patch
+func (s *Server) handleUpdateWorkGroup(w http.ResponseWriter, r *http.Request, c policy.Caller) {
+	var patch workgroups.Patch
 	if !decodeJSON(w, r, &patch) {
 		return
 	}
-	list, err := s.Lists.Update(r.Context(), c, r.PathValue("id"), patch)
+	list, err := s.WorkGroups.Update(r.Context(), c, r.PathValue("id"), patch)
 	if err != nil {
 		failure(w, r, err)
 		return
@@ -969,22 +1014,22 @@ func (s *Server) handleUpdateList(w http.ResponseWriter, r *http.Request, c poli
 	writeJSON(w, http.StatusOK, list)
 }
 
-func (s *Server) handlePutListMember(w http.ResponseWriter, r *http.Request, c policy.Caller) {
+func (s *Server) handlePutWorkGroupMember(w http.ResponseWriter, r *http.Request, c policy.Caller) {
 	var req struct {
 		Role string `json:"role"`
 	}
 	if r.ContentLength != 0 && !decodeJSON(w, r, &req) {
 		return
 	}
-	if err := s.Lists.PutMember(r.Context(), c, r.PathValue("id"), r.PathValue("user"), req.Role); err != nil {
+	if err := s.WorkGroups.PutMember(r.Context(), c, r.PathValue("id"), r.PathValue("user"), req.Role); err != nil {
 		failure(w, r, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (s *Server) handleRemoveListMember(w http.ResponseWriter, r *http.Request, c policy.Caller) {
-	if err := s.Lists.RemoveMember(r.Context(), c, r.PathValue("id"), r.PathValue("user")); err != nil {
+func (s *Server) handleRemoveWorkGroupMember(w http.ResponseWriter, r *http.Request, c policy.Caller) {
+	if err := s.WorkGroups.RemoveMember(r.Context(), c, r.PathValue("id"), r.PathValue("user")); err != nil {
 		failure(w, r, err)
 		return
 	}
@@ -1034,7 +1079,12 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request, c pol
 		failure(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, next)
+	saved, err := s.Items.Settings(r.Context(), c.TenantID)
+	if err != nil {
+		failure(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, saved)
 }
 
 func (s *Server) handleItemQueue(w http.ResponseWriter, r *http.Request, c policy.Caller) {
@@ -1065,27 +1115,27 @@ func (s *Server) handleReassign(w http.ResponseWriter, r *http.Request, c policy
 	writeJSON(w, http.StatusOK, map[string]any{"id": item.ID, "title": item.Title, "owners": item.Owners})
 }
 
-func (s *Server) handleListQueue(w http.ResponseWriter, r *http.Request, c policy.Caller) {
+func (s *Server) handleWorkGroupQueue(w http.ResponseWriter, r *http.Request, c policy.Caller) {
 	n, ok := limit(w, r)
 	if !ok || !s.admin(w, r, c) {
 		return
 	}
-	queued, next, err := s.Lists.Queue(r.Context(), c.TenantID, r.URL.Query().Get("cursor"), n)
+	queued, next, err := s.WorkGroups.Queue(r.Context(), c.TenantID, r.URL.Query().Get("cursor"), n)
 	if err != nil {
 		failure(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"lists": queued, "next_cursor": next})
+	writeJSON(w, http.StatusOK, map[string]any{"work_groups": queued, "next_cursor": next})
 }
 
-func (s *Server) handleSetListOwner(w http.ResponseWriter, r *http.Request, c policy.Caller) {
+func (s *Server) handleSetWorkGroupOwner(w http.ResponseWriter, r *http.Request, c policy.Caller) {
 	var req struct {
 		To string `json:"to"`
 	}
 	if !decodeJSON(w, r, &req) || !s.admin(w, r, c) {
 		return
 	}
-	if err := s.Lists.SetOwner(r.Context(), c, r.PathValue("id"), req.To); err != nil {
+	if err := s.WorkGroups.SetOwner(r.Context(), c, r.PathValue("id"), req.To); err != nil {
 		failure(w, r, err)
 		return
 	}
@@ -1173,9 +1223,9 @@ func (s *Server) handleGetIntake(w http.ResponseWriter, r *http.Request, c polic
 	writeJSON(w, http.StatusOK, in)
 }
 
-// handleIntakeLists answers the shared lists an admin may name in an agent
+// handleIntakeWorkGroups answers the work groups an admin may name in an agent
 // account's intake.
-func (s *Server) handleIntakeLists(w http.ResponseWriter, r *http.Request, c policy.Caller) {
+func (s *Server) handleIntakeWorkGroups(w http.ResponseWriter, r *http.Request, c policy.Caller) {
 	if !s.admin(w, r, c) {
 		return
 	}
@@ -1184,7 +1234,7 @@ func (s *Server) handleIntakeLists(w http.ResponseWriter, r *http.Request, c pol
 		failure(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"lists": lists})
+	writeJSON(w, http.StatusOK, map[string]any{"work_groups": lists})
 }
 
 func (s *Server) handlePutIntake(w http.ResponseWriter, r *http.Request, c policy.Caller) {

@@ -1,5 +1,5 @@
 // Package sweep is the 15-minute job. The auth service publishes no change
-// events, so this module has to find out for itself. It keeps team-linked lists
+// events, so this module has to find out for itself. It keeps team-linked work groups
 // current, and moves work away from people who have left.
 package sweep
 
@@ -15,8 +15,8 @@ import (
 	"github.com/xiant10/t10-modkit/people"
 
 	"t10-collab/internal/activity"
-	"t10-collab/internal/lists"
 	"t10-collab/internal/policy"
+	"t10-collab/internal/workgroups"
 )
 
 const (
@@ -82,7 +82,7 @@ func (s *Sweeper) Once(ctx context.Context) error {
 type linked struct{ tenantID, id, unitID string }
 
 func (s *Sweeper) linkedLists(ctx context.Context) error {
-	rows, err := s.pool.Query(ctx, "SELECT tenant_id, id, org_unit_id FROM collab.lists WHERE org_unit_id IS NOT NULL AND archived_at IS NULL")
+	rows, err := s.pool.Query(ctx, "SELECT tenant_id, id, org_unit_id FROM collab.work_groups WHERE org_unit_id IS NOT NULL AND archived_at IS NULL")
 	if err != nil {
 		return fmt.Errorf("read linked lists: %w", err)
 	}
@@ -94,7 +94,7 @@ func (s *Sweeper) linkedLists(ctx context.Context) error {
 		return fmt.Errorf("read linked lists: %w", err)
 	}
 	for _, l := range found {
-		// One list's failure mustn't stop the rest, and it retries next pass.
+		// One work group's failure mustn't stop the rest, and it retries next pass.
 		if err := s.syncList(ctx, l); err != nil {
 			slog.Warn("sweep skipped a list", "list", l.id, "error", err)
 		}
@@ -102,7 +102,7 @@ func (s *Sweeper) linkedLists(ctx context.Context) error {
 	return ctx.Err()
 }
 
-// syncList makes one list match its unit. A failed read changes nothing, and only
+// syncList makes one work group match its unit. A failed read changes nothing, and only
 // the auth service's own 404 counts as the unit being gone.
 func (s *Sweeper) syncList(ctx context.Context, l linked) error {
 	members, err := s.org.UnitMembers(ctx, l.tenantID, l.unitID)
@@ -114,10 +114,10 @@ func (s *Sweeper) syncList(ctx context.Context, l linked) error {
 		// The link may have changed during the read, so the check runs under the lock.
 		var current string
 		err := tx.QueryRow(ctx,
-			"SELECT COALESCE(org_unit_id, '') FROM collab.lists WHERE tenant_id = $1 AND id = $2 FOR NO KEY UPDATE",
+			"SELECT COALESCE(org_unit_id, '') FROM collab.work_groups WHERE tenant_id = $1 AND id = $2 FOR NO KEY UPDATE",
 			l.tenantID, l.id).Scan(&current)
 		if err != nil {
-			return fmt.Errorf("lock list: %w", err)
+			return fmt.Errorf("lock work group: %w", err)
 		}
 		if current != l.unitID {
 			return nil
@@ -126,31 +126,31 @@ func (s *Sweeper) syncList(ctx context.Context, l linked) error {
 		if deleted {
 			return clearLink(ctx, tx, c, l.id)
 		}
-		if _, err := lists.AddOrgMembers(ctx, tx, l.tenantID, l.id, members); err != nil {
+		if _, err := workgroups.AddOrgMembers(ctx, tx, l.tenantID, l.id, members); err != nil {
 			return err
 		}
-		removed, err := lists.RemoveOrgMembers(ctx, tx, l.tenantID, l.id, members)
+		removed, err := workgroups.RemoveOrgMembers(ctx, tx, l.tenantID, l.id, members)
 		if err != nil || removed == 0 {
 			return err
 		}
-		return lists.KeepWorkflow(ctx, tx, c, l.id)
+		return workgroups.KeepWorkflow(ctx, tx, c, l.id)
 	})
 }
 
-// clearLink ends a link to a deleted unit, and tells the list's owners.
+// clearLink ends a link to a deleted unit, and tells the work group's owners.
 func clearLink(ctx context.Context, tx pgx.Tx, c policy.Caller, listID string) error {
-	rows, err := tx.Query(ctx, "SELECT user_id FROM collab.list_members WHERE tenant_id = $1 AND list_id = $2 AND role = 'owner'", c.TenantID, listID)
+	rows, err := tx.Query(ctx, "SELECT user_id FROM collab.work_group_members WHERE tenant_id = $1 AND work_group_id = $2 AND role = 'owner'", c.TenantID, listID)
 	if err != nil {
-		return fmt.Errorf("read list owners: %w", err)
+		return fmt.Errorf("read work group owners: %w", err)
 	}
 	owners, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
-		return fmt.Errorf("read list owners: %w", err)
+		return fmt.Errorf("read work group owners: %w", err)
 	}
-	if err := lists.SetLink(ctx, tx, c, listID, "", nil); err != nil {
+	if err := workgroups.SetLink(ctx, tx, c, listID, "", nil); err != nil {
 		return err
 	}
 	return activity.Record(ctx, tx, c, activity.Change{
-		Kind: "list.unit_deleted", Detail: map[string]any{"list_id": listID}, Notify: owners,
+		Kind: "work_group.unit_deleted", Detail: map[string]any{"work_group_id": listID}, Notify: owners,
 	})
 }

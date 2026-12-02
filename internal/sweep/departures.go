@@ -10,10 +10,11 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/xiant10/t10-modkit/people"
 
-	"t10-collab/internal/lists"
 	"t10-collab/internal/offers"
 	"t10-collab/internal/policy"
+	"t10-collab/internal/questions"
 	"t10-collab/internal/types"
+	"t10-collab/internal/workgroups"
 	"t10-collab/internal/workitems"
 )
 
@@ -44,7 +45,7 @@ func (r roster) is(id string, match func(people.Member) bool) bool {
 // departures settles every tenant this module holds anything for.
 func (s *Sweeper) departures(ctx context.Context) error {
 	rows, err := s.pool.Query(ctx,
-		`SELECT tenant_id FROM collab.work_item_owners UNION SELECT tenant_id FROM collab.list_members
+		`SELECT tenant_id FROM collab.work_item_owners UNION SELECT tenant_id FROM collab.work_group_members
 		 UNION SELECT tenant_id FROM collab.offers WHERE state = 'pending'`)
 	if err != nil {
 		return fmt.Errorf("read tenants: %w", err)
@@ -101,7 +102,47 @@ func (s *Sweeper) tenant(ctx context.Context, tenantID string) error {
 			slog.Warn("sweep skipped an item", "item", id, "error", err)
 		}
 	}
-	return s.settleLists(ctx, c, gone, away)
+	return errors.Join(s.settleLists(ctx, c, gone, away), s.settleQuestions(ctx, c, r))
+}
+
+// settleQuestions re-addresses, once, each open question past its wait or
+// whose recipient has left, is suspended or can no longer read the item: to
+// the workflow's lead when the item is at a stage, or else to the asker's
+// nearest active manager. With nobody to go to, it stays open.
+func (s *Sweeper) settleQuestions(ctx context.Context, c policy.Caller, r roster) error {
+	stuck, err := questions.ListStuck(ctx, s.pool, c.TenantID)
+	if err != nil {
+		return err
+	}
+	for _, st := range stuck {
+		gone := st.CantRead || r.is(st.To, people.Member.Departed) || r.is(st.To, people.Member.Suspended)
+		if !st.Overdue && !gone {
+			continue
+		}
+		to := ""
+		if st.Lead != "" && st.Lead != st.To && st.Lead != st.Asker && r.is(st.Lead, people.Member.Active) {
+			to = st.Lead
+		} else if m := questions.NearestManager(r, st.Asker); m != st.To {
+			to = m
+		}
+		if to == "" {
+			continue
+		}
+		reason := questions.ReasonUnanswered
+		if gone {
+			reason = questions.ReasonGone
+		}
+		err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+			if _, err := workitems.LockRow(ctx, tx, c.TenantID, st.ItemID); err != nil {
+				return err
+			}
+			return questions.Readdress(ctx, tx, c, st.ID, to, reason)
+		})
+		if err != nil {
+			slog.Warn("sweep skipped a question", "question", st.ID, "error", err)
+		}
+	}
+	return nil
 }
 
 // settle decides what one item needs, from its owners and offers as they stand
@@ -133,15 +174,15 @@ func settle(ctx context.Context, tx pgx.Tx, c policy.Caller, r roster, id string
 			here = append(here, owner)
 		}
 	}
-	// An item off a list always keeps an owner, so its last one stays until
+	// An item off a work group always keeps an owner, so its last one stays until
 	// someone takes it on.
-	if len(gone) > 0 && (len(here)+len(away) > 0 || item.ListID != "") {
+	if len(gone) > 0 && (len(here)+len(away) > 0 || item.WorkGroupID != "") {
 		if err := workitems.RemoveDeparted(ctx, tx, c, id, gone); err != nil {
 			return err
 		}
 		gone = nil
 	}
-	if len(here) > 0 || (item.ListID != "" && len(away) == 0) {
+	if len(here) > 0 || (item.WorkGroupID != "" && len(away) == 0) {
 		return workitems.Unqueue(ctx, tx, c.TenantID, id)
 	}
 	if len(gone) == 0 {
@@ -216,11 +257,11 @@ func successor(ctx context.Context, tx pgx.Tx, tenantID string, item workitems.I
 	return "", nil
 }
 
-// settleLists removes people who have left from every list, then works out which
+// settleLists removes people who have left from every work group, then works out which
 // lists nobody can manage. Suspended people stay on, but can't manage anything.
 func (s *Sweeper) settleLists(ctx context.Context, c policy.Caller, gone, away []string) error {
 	rows, err := s.pool.Query(ctx,
-		"SELECT DISTINCT list_id FROM collab.list_members WHERE tenant_id = $1 AND user_id = ANY($2::text[])", c.TenantID, gone)
+		"SELECT DISTINCT work_group_id FROM collab.work_group_members WHERE tenant_id = $1 AND user_id = ANY($2::text[])", c.TenantID, gone)
 	if err != nil {
 		return fmt.Errorf("find lists: %w", err)
 	}
@@ -230,32 +271,32 @@ func (s *Sweeper) settleLists(ctx context.Context, c policy.Caller, gone, away [
 	}
 	for _, id := range found {
 		err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-			if _, err := tx.Exec(ctx, "SELECT 1 FROM collab.lists WHERE tenant_id = $1 AND id = $2 FOR NO KEY UPDATE", c.TenantID, id); err != nil {
-				return fmt.Errorf("lock list: %w", err)
+			if _, err := tx.Exec(ctx, "SELECT 1 FROM collab.work_groups WHERE tenant_id = $1 AND id = $2 FOR NO KEY UPDATE", c.TenantID, id); err != nil {
+				return fmt.Errorf("lock work group: %w", err)
 			}
-			return lists.RemoveDeparted(ctx, tx, c, id, gone)
+			return workgroups.RemoveDeparted(ctx, tx, c, id, gone)
 		})
 		if err != nil {
 			slog.Warn("sweep skipped a list", "list", id, "error", err)
 		}
 	}
 	_, err = s.pool.Exec(ctx,
-		`UPDATE collab.lists l SET queue_reason = r.reason,
+		`UPDATE collab.work_groups l SET queue_reason = r.reason,
 		        queued_at = CASE WHEN r.reason IS NULL THEN NULL ELSE COALESCE(l.queued_at, now()) END
 		 FROM (
 		     SELECT a.tenant_id, a.id, CASE
 		         WHEN a.archived_at IS NOT NULL THEN NULL
-		         WHEN EXISTS (SELECT 1 FROM collab.list_members m WHERE m.tenant_id = a.tenant_id AND m.list_id = a.id
+		         WHEN EXISTS (SELECT 1 FROM collab.work_group_members m WHERE m.tenant_id = a.tenant_id AND m.work_group_id = a.id
 		                        AND m.role = 'owner' AND NOT m.user_id = ANY($2::text[])) THEN NULL
-		         WHEN EXISTS (SELECT 1 FROM collab.list_members m WHERE m.tenant_id = a.tenant_id AND m.list_id = a.id
+		         WHEN EXISTS (SELECT 1 FROM collab.work_group_members m WHERE m.tenant_id = a.tenant_id AND m.work_group_id = a.id
 		                        AND NOT m.user_id = ANY($2::text[])) THEN $3
-		         WHEN EXISTS (SELECT 1 FROM collab.work_items i WHERE i.tenant_id = a.tenant_id AND i.list_id = a.id
+		         WHEN EXISTS (SELECT 1 FROM collab.work_items i WHERE i.tenant_id = a.tenant_id AND i.work_group_id = a.id
 		                        AND i.deleted_at IS NULL AND i.status IN ('todo', 'doing')) THEN $4
 		     END AS reason
-		     FROM collab.lists a WHERE a.tenant_id = $1
+		     FROM collab.work_groups a WHERE a.tenant_id = $1
 		 ) r
 		 WHERE l.tenant_id = r.tenant_id AND l.id = r.id AND l.queue_reason IS DISTINCT FROM r.reason`,
-		c.TenantID, append(slices.Clone(gone), away...), lists.ReasonNoActiveOwner, lists.ReasonNoActiveMembers)
+		c.TenantID, append(slices.Clone(gone), away...), workgroups.ReasonNoActiveOwner, workgroups.ReasonNoActiveMembers)
 	if err != nil {
 		return fmt.Errorf("update list queue: %w", err)
 	}

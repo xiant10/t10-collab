@@ -51,7 +51,7 @@ func takes(r policy.Relation, by []string) bool {
 	for _, b := range by {
 		switch {
 		case b == types.ByCreator && r.Creator, b == types.ByOwner && r.Owner, b == types.ByCollaborator && r.Collaborator,
-			b == types.ByRecipient && r.Recipient, b == types.ByListMember && r.ListMember:
+			b == types.ByRecipient && r.Recipient, b == types.ByWorkGroupMember && r.ListMember:
 			return true
 		}
 	}
@@ -73,7 +73,7 @@ func Moves(t types.Type, item Item, r policy.Relation) []Move {
 	return moves
 }
 
-// Moves resolves the item's type and lists the caller's moves.
+// Moves resolves the item's type and work groups the caller's moves.
 func (s *Service) Moves(ctx context.Context, c policy.Caller, item Item, r policy.Relation) ([]Move, error) {
 	if item.State == "" {
 		return []Move{}, nil

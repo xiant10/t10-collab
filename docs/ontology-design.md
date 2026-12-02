@@ -12,11 +12,11 @@ summary: "Why collab serves the ontology as it does: objects over the services, 
 
 What exists in t10-collab today (`a469976`):
 
-- **One policy package.** `internal/policy` decides every read and write. `policy.VisibleSQL(tenant, user)` is the read rule as a SQL predicate, used by every list before paging. Manager visibility and `participants` types are part of it.
+- **One policy package.** `internal/policy` decides every read and write. `policy.VisibleSQL(tenant, user)` is the read rule as a SQL predicate, used by every work group before paging. Manager visibility and `participants` types are part of it.
 - **Services, not handlers.** The routes and the MCP tools call the same services:
   - `workitems.Service` (`Create`, `Get`, `List`, `Update`, `AddLink`, `Transition`, comments);
   - `offers.Service` (`Send`, `List`, accept, decline, withdraw);
-  - `lists`.
+  - `workgroups`.
 - **Items carry a `version`.** A stale write answers `409 version_conflict`.
 - **Typed items.** Modules push item types (`PUT /internal/v1/types/…`) with fields, states, moves and a visibility profile, tailored per tenant.
 - **17 tools at `/mcp`**, on its own MCP server, not t10-modkit's `module` package, under `work:read`, `work:write` and `work:send`. Six of them are teammate-only. An assistant acting for a person can create, update, comment and link directly today, and drafts a send as a "suggestion" (`suggested_to`, `suggested_note`, `suggested_at` on the item).
@@ -50,7 +50,7 @@ Each object type's `Search` builds one SQL query: `policy.VisibleSQL` for scope,
 ### 2. Where an item stands belongs to the item
 
 The hand-written `work_get` added pending offers, who's working and the latest mention. These become `work_item` properties:
-- `relation`: the caller's strongest tie, one of creator, owner, collaborator, recipient, list member or manager;
+- `relation`: the caller's strongest tie, one of creator, owner, collaborator, recipient, work group member or manager;
 - `pending_offers` (integer);
 - `working` (integer).
 
@@ -71,7 +71,7 @@ The core declares `work_item.type` and `work_item.state` as enums without values
 
 | Action | Over | Tier | Why |
 | --- | --- | --- | --- |
-| `work_item.create` | `Service.Create` with the item's `client_ref` as the idempotency key | `undoable`, 24 h | The person's own task: an assistant may make it, and the person can take it back. Undo soft-deletes it; `undo_conflict` once someone else is on it, it's on a list, or it was sent |
+| `work_item.create` | `Service.Create` with the item's `client_ref` as the idempotency key | `undoable`, 24 h | The person's own task: an assistant may make it, and the person can take it back. Undo soft-deletes it; `undo_conflict` once someone else is on it, it's on a work group, or it was sent |
 | `work_item.edit` | `Service.Update` (title, description, due, priority) | `propose` | Others on the item see the change |
 | `work_item.set_status` | `Service.Update` (status) for an untyped item | `propose` | Same |
 | `work_item.move` | `Service.Transition` for a typed item | `propose` | `move` is an enum with no core values, checked against the item's moves on apply, as ledgermod's stage is |
@@ -79,13 +79,13 @@ The core declares `work_item.type` and `work_item.state` as enums without values
 | `work_item.link` | `Service.AddLink` | `propose` | Others see it |
 | `work_item.send` | `offers.Service.Send` | `propose` | A hand-off the person confirms and the recipient accepts. It isn't access control, so it's not `restricted`; it replaces the suggestion |
 
-Accept, decline, claim, delete, cancel and list administration stay with people's routes and teammates' tools. They aren't actions, so no assistant can draft them. Each action's revision is the item's `version`, and its `Available` asks the policy the route asks. The library refuses a stale revision before any action runs; `edit`, `set_status` and `move` also hand the version to the service, which compares it under the item's lock. A comment, link or send doesn't conflict with a concurrent edit, so for those the library's check is enough.
+Accept, decline, claim, delete, cancel and work group administration stay with people's routes and teammates' tools. They aren't actions, so no assistant can draft them. Each action's revision is the item's `version`, and its `Available` asks the policy the route asks. The library refuses a stale revision before any action runs; `edit`, `set_status` and `move` also hand the version to the service, which compares it under the item's lock. A comment, link or send doesn't conflict with a concurrent edit, so for those the library's check is enough.
 
 ### 5. Assistants and teammates get different tools
 
 The MCP server lists the generated tools (`reg.Tools()`, run with collab's caller) plus `work_people` and `work_history`. The teammate-only set grows to include `work_create`, `work_update`, `work_comment` and `work_link`, since a teammate acts as itself and nobody would confirm its drafts. The old `work_get` also told a teammate its workflow stage and a typed item's moves, which the generated `work_get` can't carry, so a teammate-only `work_workflow` keeps them. A teammate's tools take an ID or the reference the generated tools answer.
 
-The list is the same for every caller, as the contract's suite requires: a teammate's tools say "For agent teammates only", and refuse anyone else with a message to draft through `work_propose`.
+The work group is the same for every caller, as the contract's suite requires: a teammate's tools say "For agent teammates only", and refuse anyone else with a message to draft through `work_propose`.
 
 Grants:
 - **Assistant runtimes:** `work:read,work:propose,work:act`, dropping `work:write`.
@@ -127,7 +127,7 @@ Added by the workspace change `agent-ontology-tools` (t10-modkit v0.6.0).
 - **`about` beside `subject`.** An item's subject was already a reference to another module's record, but declared a `string`. Retyping it would need a new `api_version`, so `about` is added as a reference to any record (`"to": "*"`), filterable on the existing index, and `subject` stays.
 - **Item-type fields as variants.** `work_item` names `type` as its `variant_by`, and each `<type>__<field>` property carries its type as `variant`, so an agent knows which fields apply to which item. The names stay flat, so clients don't change.
 - **Names from a minute's cache.** Collab keeps no copy of member names. Its `Titles` hook reads members through the org client and keeps each name for 60 seconds, so a page of answers costs at most one read per member a minute.
-- **Counting in SQL.** `work_item` counts with the same scoped query as its search, capped at 1,001. Lists, comments and offers use the library's count, paging their light search, because they stay small per person.
+- **Counting in SQL.** `work_item` counts with the same scoped query as its search, capped at 1,001. Work groups, comments and offers use the library's count, paging their light search, because they stay small per person.
 - **An agent undoes only what an agent did.** `work_withdraw` reaches the same undo as the route, and the item's history records the agent in the deletion's detail.
 
 ### 10. How the module rules hold

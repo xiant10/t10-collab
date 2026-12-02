@@ -13,7 +13,7 @@ import (
 )
 
 // Reads for the ontology (internal/ontology): items with where each stands for
-// its caller, under the same policy as every list, in one query.
+// its caller, under the same policy as every work group, in one query.
 
 // ErrInUse means someone else is on the item now, so making it can't be undone.
 var ErrInUse = errors.New("someone else is on the item")
@@ -130,7 +130,7 @@ const workingSQL = `(SELECT count(DISTINCT o.for_user_id) FROM collab.outbox o
 
 // UndoCreate deletes an item the caller made, while it's still only theirs: no
 // one else owns it, follows it, was sent it or commented on it, and it isn't on
-// a list. ErrInUse refuses it otherwise, and ErrGone answers an item already
+// a work group. ErrInUse refuses it otherwise, and ErrGone answers an item already
 // deleted, so an undo that was interrupted can run again.
 // agent, when set, names the agent that undid it for the caller, for the
 // item's history.
@@ -160,7 +160,7 @@ func (s *Service) UndoCreate(ctx context.Context, c policy.Caller, id, agent str
 		if err != nil {
 			return fmt.Errorf("read who is on the item: %w", err)
 		}
-		if others || item.ListID != "" || len(item.Collaborators) > 0 || len(item.Owners) != 1 || item.Owners[0] != c.UserID {
+		if others || item.WorkGroupID != "" || len(item.Collaborators) > 0 || len(item.Owners) != 1 || item.Owners[0] != c.UserID {
 			return ErrInUse
 		}
 		if _, err := tx.Exec(ctx, "UPDATE collab.work_items SET deleted_at = now() WHERE tenant_id = $1 AND id = $2", c.TenantID, id); err != nil {

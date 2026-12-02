@@ -1,6 +1,6 @@
 // Package policy holds every access rule, so that a route and any later agent
 // tool can't disagree. It decides from facts it's given, and from the one SQL
-// filter for "items this user can see", which lists apply before pagination.
+// filter for "items this user can see", which work groups apply before pagination.
 package policy
 
 import (
@@ -59,7 +59,7 @@ type Relation struct {
 	Creator, Owner, Collaborator, Recipient bool
 	// ListMember means the caller is on the item's list.
 	ListMember bool
-	// Unowned means the item has no owner at all, which only a list item can.
+	// Unowned means the item has no owner at all, which only a work group item can.
 	Unowned bool
 }
 
@@ -104,7 +104,7 @@ func VisibleSQL(tenant, user string) string {
 		OR EXISTS (SELECT 1 FROM collab.work_item_owners o WHERE o.tenant_id = i.tenant_id AND o.item_id = i.id AND o.user_id = %[2]s)
 		OR EXISTS (SELECT 1 FROM collab.work_item_collaborators c WHERE c.tenant_id = i.tenant_id AND c.item_id = i.id AND c.user_id = %[2]s)
 		OR EXISTS (SELECT 1 FROM collab.offers f WHERE f.tenant_id = i.tenant_id AND f.item_id = i.id AND f.to_user_id = %[2]s AND f.state = 'pending')
-		OR EXISTS (SELECT 1 FROM collab.list_members m WHERE m.tenant_id = i.tenant_id AND m.list_id = i.list_id AND m.user_id = %[2]s)
+		OR EXISTS (SELECT 1 FROM collab.work_group_members m WHERE m.tenant_id = i.tenant_id AND m.work_group_id = i.work_group_id AND m.user_id = %[2]s)
 	))`, tenant, user)
 }
 
@@ -117,7 +117,7 @@ func TiesSQL(user string) string {
 		EXISTS (SELECT 1 FROM collab.work_item_owners o WHERE o.tenant_id = i.tenant_id AND o.item_id = i.id AND o.user_id = %[1]s) AS tie_owner,
 		EXISTS (SELECT 1 FROM collab.work_item_collaborators c WHERE c.tenant_id = i.tenant_id AND c.item_id = i.id AND c.user_id = %[1]s) AS tie_collaborator,
 		EXISTS (SELECT 1 FROM collab.offers f WHERE f.tenant_id = i.tenant_id AND f.item_id = i.id AND f.to_user_id = %[1]s AND f.state = 'pending') AS tie_recipient,
-		EXISTS (SELECT 1 FROM collab.list_members m WHERE m.tenant_id = i.tenant_id AND m.list_id = i.list_id AND m.user_id = %[1]s) AS tie_list_member,
+		EXISTS (SELECT 1 FROM collab.work_group_members m WHERE m.tenant_id = i.tenant_id AND m.work_group_id = i.work_group_id AND m.user_id = %[1]s) AS tie_list_member,
 		NOT EXISTS (SELECT 1 FROM collab.work_item_owners o WHERE o.tenant_id = i.tenant_id AND o.item_id = i.id) AS tie_unowned)`, user)
 }
 
@@ -133,7 +133,7 @@ func RelationTo(ctx context.Context, q Querier, c Caller, itemID, creatorID, lis
 		`SELECT EXISTS (SELECT 1 FROM collab.work_item_owners WHERE tenant_id = $1 AND item_id = $2 AND user_id = $3),
 		        EXISTS (SELECT 1 FROM collab.work_item_collaborators WHERE tenant_id = $1 AND item_id = $2 AND user_id = $3),
 		        EXISTS (SELECT 1 FROM collab.offers WHERE tenant_id = $1 AND item_id = $2 AND to_user_id = $3 AND state = 'pending'),
-		        EXISTS (SELECT 1 FROM collab.list_members WHERE tenant_id = $1 AND list_id = $4 AND user_id = $3),
+		        EXISTS (SELECT 1 FROM collab.work_group_members WHERE tenant_id = $1 AND work_group_id = $4 AND user_id = $3),
 		        NOT EXISTS (SELECT 1 FROM collab.work_item_owners WHERE tenant_id = $1 AND item_id = $2)`,
 		c.TenantID, itemID, c.UserID, listID).Scan(&r.Owner, &r.Collaborator, &r.Recipient, &r.ListMember, &r.Unowned)
 	if err != nil {
@@ -146,16 +146,16 @@ func RelationTo(ctx context.Context, q Querier, c Caller, itemID, creatorID, lis
 // caller is the first that holds, and TieManager when none does and they read
 // it only as a manager of an owner.
 const (
-	TieOwner        = "owner"
-	TieCreator      = "creator"
-	TieCollaborator = "collaborator"
-	TieRecipient    = "recipient"
-	TieListMember   = "list_member"
-	TieManager      = "manager"
+	TieOwner           = "owner"
+	TieCreator         = "creator"
+	TieCollaborator    = "collaborator"
+	TieRecipient       = "recipient"
+	TieWorkGroupMember = "work_group_member"
+	TieManager         = "manager"
 )
 
 // Ties lists them, strongest first.
-var Ties = []string{TieOwner, TieCreator, TieCollaborator, TieRecipient, TieListMember, TieManager}
+var Ties = []string{TieOwner, TieCreator, TieCollaborator, TieRecipient, TieWorkGroupMember, TieManager}
 
 // Tie is the caller's strongest tie: TieManager for a manager's read.
 func (r Relation) Tie() string {
@@ -169,14 +169,14 @@ func (r Relation) Tie() string {
 	case r.Recipient:
 		return TieRecipient
 	case r.ListMember:
-		return TieListMember
+		return TieWorkGroupMember
 	}
 	return TieManager
 }
 
 // TieSQL is Tie in SQL, over TiesSQL's columns.
 const TieSQL = `CASE WHEN tie_owner THEN 'owner' WHEN tie_creator THEN 'creator' WHEN tie_collaborator THEN 'collaborator'
-	WHEN tie_recipient THEN 'recipient' WHEN tie_list_member THEN 'list_member' ELSE 'manager' END`
+	WHEN tie_recipient THEN 'recipient' WHEN tie_list_member THEN 'work_group_member' ELSE 'manager' END`
 
 // CanRead covers reading and commenting. Declining ends access, because a
 // recipient is a Recipient only while the offer is pending.
@@ -187,10 +187,10 @@ func (r Relation) CanRead() bool {
 // CanEdit covers fields and moving between todo, doing and done.
 func (r Relation) CanEdit() bool { return r.Creator || r.Owner || r.Collaborator || r.ListMember }
 
-// CanSend is any owner. For an unowned list item, it's any list member.
+// CanSend is any owner. For an unowned work group item, it's any work group member.
 func (r Relation) CanSend() bool { return r.Owner || (r.Unowned && r.ListMember) }
 
-// CanClaim is any list member, while the item has no owners.
+// CanClaim is any work group member, while the item has no owners.
 func (r Relation) CanClaim() bool { return r.Unowned && r.ListMember }
 
 // CanManagePeople covers adding and removing collaborators.
@@ -202,7 +202,7 @@ func (r Relation) CanCancel() bool { return r.Creator || r.Owner }
 
 // CanDelete is any owner, not the creator: a delete hides the item from everyone,
 // so it mustn't reach work the creator has handed to someone else. An unowned
-// list item is nobody else's work, so its creator can delete it.
+// work group item is nobody else's work, so its creator can delete it.
 func (r Relation) CanDelete() bool { return r.Owner || (r.Unowned && r.Creator) }
 
 // Can is what a caller may do to one item, so that a screen offers only what will

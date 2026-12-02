@@ -3,14 +3,14 @@ title: "Team Collaboration Design"
 audience: contributor
 kind: design
 status: current
-summary: "Team collaboration as built: work items, offers, lists and agent teammates, and why."
+summary: "Team collaboration as built: work items, offers, work groups and agent teammates, and why."
 ---
 
 # Team Collaboration Design
 
 Oct 31, 2026 · @Felix Liang · Rewritten Nov 14, 2026 to describe what's built
 
-Status: built and in use. Workbench is its client (Tasks, Shared lists, the task page, Home, the bell and search), agent teammates work through `/mcp`, and lists can carry workflows. [`workflows.md`](workflows.md) covers workflows, the README lists where the build differs from the first design, and [History](#history) keeps how it got here.
+Status: built and in use. Workbench is its client (Tasks, Work groups, the task page, Home, the bell and search), agent teammates work through `/mcp`, and work groups can carry workflows. [`workflows.md`](workflows.md) covers workflows, the README lists where the build differs from the first design, and [History](#history) keeps how it got here.
 
 ## Summary
 
@@ -19,10 +19,10 @@ Status: built and in use. Workbench is its client (Tasks, Shared lists, the task
 Six decisions keep it small:
 
 1. **People's work, not agent tasks.** A work item lasts until someone finishes it; an agent's background task lives and dies with its conversation. They share no table, ID, queue or tool name. See [Not the agent task](#not-the-agent-task).
-2. **Nobody gets work without agreeing, except down the reporting line.** Between peers, a send is an offer that the recipient accepts or declines. A manager's send to someone beneath them is an assignment. A list workflow moves items without asking only to holders who agreed: list owners, plain members who agreed to hold stages, and agents whose admin opened them to the list.
+2. **Nobody gets work without agreeing, except down the reporting line.** Between peers, a send is an offer that the recipient accepts or declines. A manager's send to someone beneath them is an assignment. A work group workflow moves items without asking only to holders who agreed: work group owners, plain members who agreed to hold stages, and agents whose admin opened them to the work group.
 3. **Many owners, many collaborators.** An item can have several owners with the same rights, and others who work on it or follow it.
-4. **Shared lists are how a group works together.** A list has its own members, because an org unit can't model a cross-team group. It can link to an org unit to fill those members, and carry a workflow, a route for its items.
-5. **Agent teammates are members like people.** A tenant agent account can own, collaborate, sit on lists and hold stages, under the same access rules, plus limits that keep agents from looping.
+4. **Work groups are how a group works together.** A work group has its own members, because an org unit can't model a cross-team group. It can link to an org unit to fill those members, and carry a workflow, a route for its items.
+5. **Agent teammates are members like people.** A tenant agent account can own, collaborate, sit on work groups and hold stages, under the same access rules, plus limits that keep agents from looping.
 6. **One policy package.** Every route and agent tool uses the same access check, applied in the SQL query before pagination.
 
 ## Terms
@@ -39,10 +39,10 @@ Users see "task". Code, schema, API routes and tool names say **work item**, so 
 | Assignment | A send that needs no acceptance: a manager's to someone beneath them, or a workflow move |
 | Draft | An action an assistant proposed for its person, such as a send, waiting for them to confirm. See [ontology.md](ontology.md) |
 | Inbox | The offers waiting for a member's answer |
-| Shared list | A named group of items and the members who manage them |
-| Workflow | A list's route for its items: stages, each with holders. See [`workflows.md`](workflows.md) |
+| Work group | A named group of items and the members who manage them |
+| Workflow | A work group's route for its items: stages, each with holders. See [`workflows.md`](workflows.md) |
 | Agent teammate | A tenant agent account, an ID starting `acc_`, working on items through `/mcp` |
-| Intake | Who may send an agent teammate work: everyone, org units, or lists |
+| Intake | Who may send an agent teammate work: everyone, org units, or work groups |
 
 ## Not the agent task
 
@@ -51,7 +51,7 @@ Users see "task". Code, schema, API routes and tool names say **work item**, so 
 | Who does the work | A sub-agent in a conversation | A member, person or agent teammate |
 | Lifetime | Ends with its conversation | Lasts until someone finishes it, often days or weeks |
 | Stored in | The conversation | Postgres, schema `collab` |
-| Visible to | The parent conversation | The members on the item, and its list's members |
+| Visible to | The parent conversation | The members on the item, and its work group's members |
 | Identifier | `t1`, unique per session | `wi_<hex>`, unique everywhere |
 | Tools | `task_send`, `task_list`, `task_stop`, `task_note` | `work_*` |
 
@@ -64,7 +64,7 @@ Users see "task". Code, schema, API routes and tool names say **work item**, so 
 **Goals**
 
 - Let a member send an item to another member, who accepts or declines it; let a manager assign one to someone beneath them.
-- Show each member what they've received, sent, own and follow, and what's up for grabs on their lists.
+- Show each member what they've received, sent, own and follow, and what's up for grabs on their work groups.
 - Let a group manage items together, with shared status, comments, links and history, and a route through stages.
 - Let agent teammates take part with their own rights, without looping and without anyone getting their work unasked.
 - Keep every action attributable to a member, and to the agent grant if one acted for them.
@@ -83,7 +83,7 @@ Users see "task". Code, schema, API routes and tool names say **work item**, so 
 
 **Send and receive.** Ada creates an item and owns it. She sends it to Bob with an optional note; it appears in his inbox and she still owns it. Bob accepts and takes her place as an owner, and Ada stays as a collaborator; or he declines with a reason and Ada keeps it. Ada can withdraw while it's pending. An item can have several pending offers, but one per recipient, and one pending transfer per sender.
 
-**Share ownership.** A send with `mode=share` makes the recipient an owner beside the sender. Any owner can stop owning as long as another owner remains, or the item is on a list.
+**Share ownership.** A send with `mode=share` makes the recipient an owner beside the sender. Any owner can stop owning as long as another owner remains, or the item is on a work group.
 
 **Assign.** When the recipient is anywhere beneath the sender in the org, the send is an assignment: the recipient owns it at once. The service decides, not the client. With `transfer` the sender stays as a collaborator, with `share` as an owner.
 
@@ -100,9 +100,9 @@ stateDiagram-v2
 
 **Draft.** An assistant acting for a person reads and drafts, and only the person sends. It drafts through the [ontology](ontology.md): `work_propose` of `work_item.send`, `.comment`, `.edit` and the rest, which wait for the person in Workbench's "For you to confirm" and on the task's page. A task of the person's own it may make with `work_act`, and the person can undo it for a day, until someone else is on it. A person who lets their assistant act without asking (Workbench's Settings) gives it `work:apply`: it then sends, comments and edits with `work_act`, with no draft, and the item's history marks each such change `auto_apply`. Workbench's "Done for you" lists them from `GET /v1/done`, with Undo only for what can be undone.
 
-**Manage together.** Any owner adds collaborators, who can edit and comment. Every member of a list can see and edit its items. A list item can have no owner, and any member can claim it, which gives a team a shared backlog. An owner can put an item made elsewhere, such as from a conversation, on a list they're on, or take it off.
+**Manage together.** Any owner adds collaborators, who can edit and comment. Every member of a work group can see and edit its items. A work group item can have no owner, and any member can claim it, which gives a team a shared backlog. An owner can put an item made elsewhere, such as from a conversation, on a work group they're on, or take it off.
 
-**Route through a workflow.** A list owner sets stages such as Build, Review, Test and Approve. Each stage's holder passes the item on or sends it back with what to fix, and collab hands it to the next holder. See [`workflows.md`](workflows.md).
+**Route through a workflow.** A work group owner sets stages such as Build, Review, Test and Approve. Each stage's holder passes the item on or sends it back with what to fix, and collab hands it to the next holder. See [`workflows.md`](workflows.md).
 
 **Status.** `todo`, `doing`, `done` or `cancelled`. Anyone who can edit an item moves it between the first three, including reopening. Only the creator or an owner cancels. Closing an item withdraws its pending offers, and a closed item can't be sent.
 
@@ -110,7 +110,7 @@ stateDiagram-v2
 
 ```mermaid
 flowchart TB
-  wb["workbench<br/>Tasks, lists, Home, bell, search"] -->|user token, module proxy| collab["t10-collab<br/>API, policy, sweep, outbox"]
+  wb["workbench<br/>Tasks, work groups, Home, bell, search"] -->|user token, module proxy| collab["t10-collab<br/>API, policy, sweep, outbox"]
   harness["agent-pi, agent-ti<br/>assistants and agent teammates"] -->|grant token, /mcp| collab
   runner["t10-runner, through workbench"] -->|teammate token, /mcp| collab
   collab -->|org reads, service token; JWKS| auth["auth-server"]
@@ -127,15 +127,15 @@ flowchart TB
 
 | Package | Owns |
 | --- | --- |
-| `workitems` | Items, status, owners, collaborators, comments, links, which list an item is on |
+| `workitems` | Items, status, owners, collaborators, comments, links, which work group an item is on |
 | `offers` | Sending, accepting, declining, withdrawing, workflow moves |
-| `ontology` | The [ontology](ontology.md): tasks, lists, comments and offers as objects, and actions over these services |
-| `lists` | Shared lists, members, unit links, workflows and who holds stages |
+| `ontology` | The [ontology](ontology.md): tasks, work groups, comments and offers as objects, and actions over these services |
+| `workgroups` | Work groups, members, unit links, workflows and who holds stages |
 | `policy` | Every access rule, tenant settings, and the SQL filter for "items this caller can see" |
 | `activity` | History, notifications, mentions, and writing the outbox |
 | `events` | Posting the outbox to `t10-automations`, at least once, with backoff |
 | `people` | Cached org reads from `auth-server` |
-| `sweep` | The 15-minute job: departures and team-linked list members |
+| `sweep` | The 15-minute job: departures and team-linked work group members |
 | `server` | HTTP routes with their required action, and the MCP tools |
 
 ### Who the caller is
@@ -157,20 +157,20 @@ These live only in `policy`. List reads apply them in SQL before pagination and 
 
 | Action | Allowed for |
 | --- | --- |
-| Read, comment | Creator, owners, collaborators, the recipient of a pending offer, members of the item's list |
+| Read, comment | Creator, owners, collaborators, the recipient of a pending offer, members of the item's work group |
 | Read only | Any owner's manager, if the tenant's manager visibility allows it |
-| Edit fields, change status, add links | Creator, owners, collaborators, members of the item's list |
-| Send | Any owner. For an unowned list item, any list member |
+| Edit fields, change status, add links | Creator, owners, collaborators, members of the item's work group |
+| Send | Any owner. For an unowned work group item, any work group member |
 | Accept, decline | The offer's recipient |
 | Withdraw | The offer's sender, or any owner |
-| Stop being an owner | That owner, if another owner remains or the item is on a list |
-| Claim | Any member of the item's list, if it has no owners |
-| Put on a list, take off | An owner, onto a list they're on |
+| Stop being an owner | That owner, if another owner remains or the item is on a work group |
+| Claim | Any member of the item's work group, if it has no owners |
+| Put on a work group, take off | An owner, onto a work group they're on |
 | Add or remove collaborators, cancel | Creator, any owner |
-| Delete | Any owner; the creator too, for an unowned list item. A soft delete |
-| Manage list members, rename, archive, link a unit, set the workflow | List owner |
+| Delete | Any owner; the creator too, for an unowned work group item. A soft delete |
+| Manage work group members, rename, archive, link a unit, set the workflow | Work group owner |
 | Start on a workflow, finish a stage | See [`workflows.md`](workflows.md) |
-| Reassign a queued item, give a queued list an owner, tenant settings, agent intake | Module admin: a tenant admin, or a member whose business role grants `work:admin`, read from `auth-server` on each request |
+| Reassign a queued item, give a queued work group an owner, tenant settings, agent intake | Module admin: a tenant admin, or a member whose business role grants `work:admin`, read from `auth-server` on each request |
 
 - **Declining ends access.** A recipient not otherwise on the item can't see it after declining.
 - **One owner can't remove another.** Adding an owner always goes through a send.
@@ -186,12 +186,14 @@ Each tenant chooses whether managers can read their reports' items: `none` (the 
 
 An agent account is told apart by its `acc_` ID. Its **intake** (`collab.agent_intake`, set by a module admin with `PUT /v1/admin/agents/{user}/intake`, `{everyone, units, lists}`) says who may send it work; with none, only its reporting line can. Each send to it checks intake, and so does each workflow move.
 
-- **Agent-only tools.** `work_send`, `work_accept`, `work_decline`, `work_claim` and `work_advance` are refused unless the principal is an agent account, with a message to draft instead.
+- **Agent-only tools.** `work_brief`, `work_send`, `work_accept`, `work_decline`, `work_claim`, `work_advance`, `work_ask` and `work_answer`, among others, are refused unless the principal is an agent account, with a message to draft instead.
+- **Starting from the brief.** `work_brief` gives a holder the item, its work group's charter, its stage with the guide and the outputs a pass owes, the hand-off that brought it, earlier stages' outputs, its open questions and the comments since it last acted, every member's words marked as theirs ([workflows.md](workflows.md#the-brief)).
+- **Questions, not mentions, to need an answer.** An owner asks with `work_ask` and keeps the item; the answer wakes it in the item's conversation. Questions have their own limits, don't count as hops, and one nobody answers goes to the lead or the asker's manager ([questions.md](questions.md)).
 - **No loops.** An agent account sends at most 60 an hour and never to itself. The third agent-to-agent send with no person acting goes to the sending account's manager instead (`reason: agent_loop`). Workflow moves don't count: their rounds limit sends a loop to the lead.
-- **Woken only when it's theirs.** Events about agent accounts (`work.offered`, `work.assigned`, `work.accepted`, `work.declined`, `work.commented`, `list.item_added`) leave from the outbox with the grant that caused them and a hop count, for `t10-automations` to fire on. An agent that has handed an item on is told of changes but not woken, unless a comment mentions it.
+- **Woken only when it's theirs.** Events about agent accounts (`work.offered`, `work.assigned`, `work.accepted`, `work.declined`, `work.commented`, `work_group.item_added`, `work.asked`, `work.answered`) leave from the outbox with the grant that caused them and a hop count, for `t10-automations` to fire on. An agent that has handed an item on is told of changes but not woken, unless a comment mentions it.
 - **Names, not IDs.** An `@usr_…` or `@acc_…` in a comment that names an active member is stored as `@` and their display name.
 
-**Where an item stands.** A single read says `pending_offers`, `working` (agent accounts expected to act that were told in the last 15 minutes and haven't), `mention` (the latest comment mentioning the caller), and with a workflow, its place on it.
+**Where an item stands.** A single read says `pending_offers`, `working` (agent accounts expected to act that were told in the last 15 minutes and haven't), `mention` (the latest comment mentioning the caller), `questions` (who waits on whom), and with a workflow, its place on it.
 
 ## Data model
 
@@ -199,15 +201,17 @@ Foreign keys include `tenant_id`, so cross-tenant links are impossible. User IDs
 
 | Table | Holds |
 | --- | --- |
-| `work_items` | Title, description, status, priority, due date, creator, `list_id`, `stage`, `rounds`, `version`, `client_ref`, soft delete, departure queue |
-| `work_item_owners`, `work_item_collaborators` | Who owns and who works on an item. An item off a list always has an owner |
+| `work_items` | Title, description, status, priority, due date, creator, `work_group_id`, `stage`, `rounds`, `version`, `client_ref`, soft delete, departure queue |
+| `work_item_owners`, `work_item_collaborators` | Who owns and who works on an item. An item off a work group always has an owner |
 | `work_item_links` | Up to 20 links per item |
 | `offers` | Sends: `transfer` or `share`, `pending`, `assigned`, `accepted`, `declined`, `withdrawn`, `voided`, `expired` |
-| `lists`, `list_members` | Lists and their members: `owner` or `member`, `manual` or `org`, and `holds_at` for a plain member who agreed to hold stages |
-| `list_workflows` | A list's workflow as one JSON document, with a version, rounds, lead and `auto_start` |
+| `work_groups`, `work_group_members` | Work groups, with their charter, and their members: `owner` or `member`, `manual` or `org`, and `holds_at` for a plain member who agreed to hold stages |
+| `list_workflows` | A work group's workflow as one JSON document, with each stage's outputs, a version, rounds, lead and `auto_start` |
+| `handoffs` | Each move along a workflow, with its result, round, note and output; append-only |
+| `questions` | Questions on items: asker, who is asked now and first, answer, state; one open per asker per item |
 | `agent_intake` | Who may send each agent account work |
 | `comments`, `events`, `notifications`, `outbox` | Comments; the append-only history and audit trail; one row per member to tell; events for automations |
-| `tenant_settings` | Manager visibility |
+| `tenant_settings` | Manager visibility, and how long a question waits before it's re-addressed |
 | `ontology_proposals`, `ontology_undo`, `ontology_replays` | The ontology's drafts, undo entries and idempotent answers, from t10-modkit |
 | `type_revision` | Counts changes to item types, as the ontology's tenant-layer revision |
 
@@ -215,20 +219,21 @@ Foreign keys include `tenant_id`, so cross-tenant links are impossible. User IDs
 
 ## API
 
-Every route needs a bearer token and every list read is paginated. [`openapi.yaml`](openapi.yaml) is the full spec, and a test keeps it in step with the routes.
+Every route needs a bearer token and every work group read is paginated. [`openapi.yaml`](openapi.yaml) is the full spec, and a test keeps it in step with the routes.
 
 | Area | Routes |
 | --- | --- |
-| Items | `POST`, `GET /v1/work-items` (`view=owned`, `claimable`, `sent`, `collaborating`, `list`, `reports`; `q`, `status`, due range); `GET`, `PATCH`, `DELETE /v1/work-items/{id}`; `/events`; `/claim`; `/owners/me`; `/collaborators/{user}`; `/comments`; `/links`; `PUT /list` |
+| Items | `POST`, `GET /v1/work-items` (`view=owned`, `claimable`, `sent`, `collaborating`, `work_group`, `reports`, `asked`; `q`, `status`, due range); `GET`, `PATCH`, `DELETE /v1/work-items/{id}`; `/events`; `/claim`; `/owners/me`; `/collaborators/{user}`; `/comments`; `/links`; `PUT /list` |
 | Sending | `POST /v1/work-items/{id}/send`; `GET /v1/offers?box=inbox\|sent`; `POST /v1/offers/{id}/accept\|decline\|withdraw` |
-| Lists | `GET`, `POST /v1/lists`; `GET`, `PATCH /v1/lists/{id}`; `PUT`, `DELETE /v1/lists/{id}/members/{user}`; `PUT`, `DELETE /v1/lists/{id}/holding` |
-| Workflows | `PUT`, `DELETE /v1/lists/{id}/workflow`; `POST /v1/work-items/{id}/stage\|advance` |
+| Work groups | `GET`, `POST /v1/work-groups`; `GET`, `PATCH /v1/work-groups/{id}`; `PUT`, `DELETE /v1/work-groups/{id}/members/{user}`; `PUT`, `DELETE /v1/work-groups/{id}/holding`; `PUT`, `DELETE /v1/work-groups/{id}/charter` |
+| Workflows | `PUT`, `DELETE /v1/work-groups/{id}/workflow`; `POST /v1/work-items/{id}/stage\|advance`; `GET /v1/work-items/{id}/handoffs\|brief` |
+| Questions | `GET`, `POST /v1/work-items/{id}/questions`; `POST /v1/questions/{id}/answer`; `DELETE /v1/questions/{id}` |
 | People | `GET /v1/people?q=&unit=`, `GET /v1/units` |
 | Notifications | `GET /v1/notifications?after=`, `POST /v1/notifications/read` |
-| Settings and admin | `GET /v1/settings`, `PUT /v1/admin/settings`; departures queue under `/v1/admin/departures`; `GET`, `PUT /v1/admin/agents/{user}/intake`; `GET /v1/admin/intake-lists` |
+| Settings and admin | `GET /v1/settings`, `PUT /v1/admin/settings`; departures queue under `/v1/admin/departures`; `GET`, `PUT /v1/admin/agents/{user}/intake`; `GET /v1/admin/intake-work-groups` |
 | Module | `GET /v1/module` (manifest), `GET /internal/v1/attention` (service token only) |
 | Ontology | The contract's routes: `/v1/ontology`, `/v1/objects/…`, `/v1/actions/…`, `/v1/undo/{id}`, `/v1/done`, `/v1/proposals…`. See [ontology.md](ontology.md) |
-| Agents | `POST /mcp`: the generated `work_describe`, `work_search`, `work_get`, `work_propose`, `work_act`, with `work_people` and `work_history`; and for agent teammates only `work_workflow`, `work_create`, `work_update`, `work_comment`, `work_link`, `work_send`, `work_advance`, `work_transition`, `work_accept`, `work_decline`, `work_claim` |
+| Agents | `POST /mcp`: the generated `work_describe`, `work_search`, `work_get`, `work_propose`, `work_act`, with `work_people` and `work_history`; and for agent teammates only `work_brief`, `work_workflow`, `work_ask`, `work_answer`, `work_create`, `work_update`, `work_comment`, `work_link`, `work_send`, `work_advance`, `work_transition`, `work_accept`, `work_decline`, `work_claim` |
 
 Clients poll notifications about every 30 seconds. Polling needs no broker, and SSE can be added later without changing the data.
 
@@ -238,15 +243,15 @@ Clients poll notifications about every 30 seconds. Polling needs no broker, and 
 
 | Event | Result |
 | --- | --- |
-| Membership `inactive` | Offers to them are voided and the sender told. They come off every list, and the list's workflow follows (see [`workflows.md`](workflows.md)). Their items move as below |
-| Account suspended | New offers to them are refused. Items and list places stay. An item whose owners are all suspended joins the queue, and leaves it if one returns |
+| Membership `inactive` | Offers to them are voided and the sender told. They come off every work group, and the work group's workflow follows (see [`workflows.md`](workflows.md)). Their items move as below |
+| Account suspended | New offers to them are refused. Items and work group places stay. An item whose owners are all suspended joins the queue, and leaves it if one returns |
 | Missing from a read, or the read fails | Nothing. Only an explicit `inactive` counts as leaving |
 
-A departed owner comes off each open item if another owner remains or it's on a list. An item off a list keeps its last owner until someone takes it on, moving to the first that applies: a live offer, left in place for 14 days; the creator, offered it; each departed owner's manager in turn; the module admin's departure queue. These offers come from `system:sweep` as `share` with a 14-day expiry; a decline sends the item to the queue. Lists join the queue when no active owner remains, or no active member remains while they have open items.
+A departed owner comes off each open item if another owner remains or it's on a work group. An item off a work group keeps its last owner until someone takes it on, moving to the first that applies: a live offer, left in place for 14 days; the creator, offered it; each departed owner's manager in turn; the module admin's departure queue. These offers come from `system:sweep` as `share` with a 14-day expiry; a decline sends the item to the queue. Lists join the queue when no active owner remains, or no active member remains while they have open items.
 
-## Team-linked lists
+## Team-linked work groups
 
-A list can link to one org unit; the link only fills `list_members`, and every check still reads that table. Only the unit's direct members join. Linking reads the unit at once and fails if it can't; the sweep keeps `org` members current and never touches `manual` ones, and every owner is `manual`. Removing an `org` member by hand is refused, since the sweep would add them back. A unit that returns `404` is cleared and its members become `manual`; a failed read changes nothing. Someone who leaves a unit can keep list access for up to 15 minutes.
+A work group can link to one org unit; the link only fills `work_group_members`, and every check still reads that table. Only the unit's direct members join. Linking reads the unit at once and fails if it can't; the sweep keeps `org` members current and never touches `manual` ones, and every owner is `manual`. Removing an `org` member by hand is refused, since the sweep would add them back. A unit that returns `404` is cleared and its members become `manual`; a failed read changes nothing. Someone who leaves a unit can keep list access for up to 15 minutes.
 
 ## Place in one system
 
@@ -254,9 +259,9 @@ t10 is meant to work as one system: one frame, one sign-in, one bell and search 
 
 | Part of one system | How collab takes part |
 | --- | --- |
-| Rail | Workbench's sections Tasks and Shared lists, described in the same `nav` shape as an app's |
+| Rail | Workbench's sections Tasks and Work groups, described in the same `nav` shape as an app's |
 | Home | "Needs you" and "Waiting on others" rows from collab |
-| Bell | Collab's notifications, each with a `target` (`collab:work_item:<id>`, `collab:list:<id>`) that opens the record's page from any module |
+| Bell | Collab's notifications, each with a `target` (`collab:work_item:<id>`, `collab:work_group:<id>`) that opens the record's page from any module |
 | Search | Task titles the person can see, through the module's `search`, which reads collab's `q` filter |
 | Assistant | Agents read and draft through `/mcp`; "Send as task" turns a reply into an item; a conversation started from an item shows its chip |
 | Agents on the team | Work items are how agents and people hand work to each other, as `ARCHITECTURE.md` plans |
@@ -284,8 +289,9 @@ t10 is meant to work as one system: one frame, one sign-in, one bell and search 
 ## History
 
 - **Oct 31, 2026:** designed as an API with no client, with these prerequisites in `auth-server`, all since built: a member list for services, display names on org reads and at registration, nearest active manager links, keeping a departed manager in the admin form, registering the `t10-collab` service account, and a copied verifier.
-- **Rollout:** auth prerequisites; core items, offers, comments, history and notifications; collaborators, lists and claiming; departures, settings, manager visibility and team-linked lists; agents on `/mcp`, read and draft only.
-- **Nov 2026:** Workbench's Tasks and lists screens; agent teammates, intake and the outbox (`t10-agent-control/docs/tenant-agents.md`, step T2); where an item stands; links for external teammates; list workflows; holders who agree; items moved onto lists; search. Collab then served the ontology, its assistants' tools became the generated ones, and drafts replaced suggestions (workspace change `adopt-ontology-collab`).
+- **Rollout:** auth prerequisites; core items, offers, comments, history and notifications; collaborators, work groups and claiming; departures, settings, manager visibility and team-linked work groups; agents on `/mcp`, read and draft only.
+- **Nov 2026:** Workbench's Tasks and work groups screens; agent teammates, intake and the outbox (`t10-agent-control/docs/tenant-agents.md`, step T2); where an item stands; links for external teammates; work group workflows; holders who agree; items moved onto lists; search. Collab then served the ontology, its assistants' tools became the generated ones, and drafts replaced suggestions (workspace change `adopt-ontology-collab`).
+- **Dec 2026:** stage outputs, hand-off records, a work group's charter and the brief a holder starts from ([workflows.md](workflows.md)); questions on items with their own limits and re-addressing ([questions.md](questions.md)) (workspace change `add-team-handoffs`).
 
 **Alternatives considered**
 
@@ -295,7 +301,7 @@ t10 is meant to work as one system: one frame, one sign-in, one bell and search 
 | Extend agent tasks | The confusion this module avoids: they live and die with a conversation |
 | Assign directly for every sender | Anyone could put work on a colleague who never saw it |
 | Let the client choose offer or assignment | A caller could skip acceptance by asking to |
-| Use org units as the sharing boundary | A membership has one unit and only admins change it; lists let people form their own groups |
+| Use org units as the sharing boundary | A membership has one unit and only admins change it; work groups let people form their own groups |
 | Check every request with `auth-server` | Instant revocation, but every read would depend on auth being up |
 | One owner per item | People sharing the work would have to pick one name |
 | Adopt Jira or Linear | A separate identity system and tenant model, and may be hard to use in China |

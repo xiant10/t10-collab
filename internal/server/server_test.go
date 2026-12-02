@@ -20,10 +20,10 @@ import (
 
 	"t10-collab/internal/activity"
 	"t10-collab/internal/db"
-	"t10-collab/internal/lists"
 	"t10-collab/internal/offers"
 	"t10-collab/internal/policy"
 	"t10-collab/internal/types"
+	"t10-collab/internal/workgroups"
 	"t10-collab/internal/workitems"
 	"t10-collab/verifier"
 )
@@ -185,7 +185,7 @@ func newHarness(t *testing.T) *harness {
 	items := workitems.NewService(pool, o)
 	s := New(Deps{
 		Pool: pool, Verifier: tokens{}, Org: o, Items: items,
-		Offers: offers.NewService(pool, o, items), Lists: lists.NewService(pool, o), Activity: activity.NewService(pool),
+		Offers: offers.NewService(pool, o, items), WorkGroups: workgroups.NewService(pool, o), Activity: activity.NewService(pool),
 		Types: types.NewStore(pool),
 	})
 	ts := httptest.NewServer(s.Handler())

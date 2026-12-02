@@ -3,7 +3,7 @@ title: "Collab's ontology"
 audience: consumer
 kind: reference
 status: current
-summary: "What t10-collab serves through the ontology contract: tasks, lists, comments and offers under collab's access policy, item types as the tenant layer, and actions an assistant drafts or takes."
+summary: "What t10-collab serves through the ontology contract: tasks, work groups, comments and offers under collab's access policy, item types as the tenant layer, and actions an assistant drafts or takes."
 ---
 
 # Collab's ontology
@@ -18,14 +18,14 @@ Every read applies collab's one access policy (`internal/policy`) in SQL before 
 
 | Type | Reads for | Holds |
 | --- | --- | --- |
-| `work_item` | Its creator, owners, collaborators, the recipient of a pending offer, members of its list, and a manager of an owner as the tenant's manager visibility allows. An item of a `participants` type reads only for its creator, owners and pending recipient | `title`, `description`, `status`, `priority`, `deadline`, `type`, `state`, `list`, `subject`, `about`, `creator`, `created_at`, `updated_at`; `overdue`, `due_soon`; and for the caller `relation`, `pending_offers`, `working` and `comment_count`. Links: `owners`, `collaborators`, `comments`, `offers` |
-| `list` | Its members | `name`, `archived`, `role` (the caller's), `created_at`. Links: `items`, `members` |
+| `work_item` | Its creator, owners, collaborators, the recipient of a pending offer, members of its work group, and a manager of an owner as the tenant's manager visibility allows. An item of a `participants` type reads only for its creator, owners and pending recipient | `title`, `description`, `status`, `priority`, `deadline`, `type`, `state`, `list`, `subject`, `about`, `creator`, `created_at`, `updated_at`; `overdue`, `due_soon`; and for the caller `relation`, `pending_offers`, `working` and `comment_count`. Links: `owners`, `collaborators`, `comments`, `offers` |
+| `work_group` | Its members | `name`, `archived`, `role` (the caller's), `created_at`. Links: `items`, `members` |
 | `comment` | Whoever reads its item | `body`, `author`, `item`, `created_at` |
 | `offer` | Its sender, its recipient, and the item's owners | `item`, `from`, `to`, `mode`, `note`, `state`, `created_at`, `responded_at` |
 
 A work item's revision is its `version`. It implements `t10:HasDeadline` and `t10:Commentable`.
 
-**Where a task stands.** `relation` is the caller's strongest tie: `owner`, `creator`, `collaborator`, `recipient`, `list_member`, or `manager` for a read only a manager makes. A search filters on it, so "my tasks" and "my overdue tasks" are searches:
+**Where a task stands.** `relation` is the caller's strongest tie: `owner`, `creator`, `collaborator`, `recipient`, `work_group_member`, or `manager` for a read only a manager makes. A search filters on it, so "my tasks" and "my overdue tasks" are searches:
 
 ```json
 POST /v1/objects/work_item/search
@@ -40,9 +40,9 @@ POST /v1/objects/work_item/search
 
 **What a task is about.** `about` is a reference to any record (`"to": "*"`), such as `sales:deal:d1`: the item's subject. "Which tasks are about this deal" is a search with `about eq` its reference. `subject` holds the same reference as text, for clients from before `about`.
 
-**Names, text and counts.** Each object's `titles` names what its references point at: members (`auth:user`) by their display name, read through collab's org reads and kept for a minute, and the lists and tasks the caller may read. A member no longer active in the tenant goes unnamed. `q` finds text in a work item's `title` and `description` (its `text_search`), or a list's `name`, after the access policy. Every search answers `total`, counted in SQL with the same policy and filter, up to 1,000.
+**Names, text and counts.** Each object's `titles` names what its references point at: members (`auth:user`) by their display name, read through collab's org reads and kept for a minute, and the work groups and tasks the caller may read. A member no longer active in the tenant goes unnamed. `q` finds text in a work item's `title` and `description` (its `text_search`), or a work group's `name`, after the access policy. Every search answers `total`, counted in SQL with the same policy and filter, up to 1,000.
 
-Each property a model tends to misread carries a `description`: `relation`, `status` and `state`, `type`, `working`, `pending_offers`, `overdue`, `due_soon`, `subject` and `about`, an offer's `mode` and `state`, a list's `role`, and the parameters `due` (which sets `deadline`), `clear_deadline`, `send`'s `to` and `mode`, and `move`.
+Each property a model tends to misread carries a `description`: `relation`, `status` and `state`, `type`, `working`, `pending_offers`, `overdue`, `due_soon`, `subject` and `about`, an offer's `mode` and `state`, a work group's `role`, and the parameters `due` (which sets `deadline`), `clear_deadline`, `send`'s `to` and `mode`, and `move`.
 
 ## Item types are the tenant layer
 
@@ -61,7 +61,7 @@ Collab's rule is that an assistant acting for a person reads and drafts, and onl
 
 | Action | On | Tier | Does |
 | --- | --- | --- | --- |
-| `work_item.create` | (creates) | undoable, 24 h, idempotent | A task the person owns, which nobody else sees until they share or send it. Undo deletes it, and answers `undo_conflict` once someone else owns it, follows it, was sent it or commented on it, or it's on a list |
+| `work_item.create` | (creates) | undoable, 24 h, idempotent | A task the person owns, which nobody else sees until they share or send it. Undo deletes it, and answers `undo_conflict` once someone else owns it, follows it, was sent it or commented on it, or it's on a work group |
 | `work_item.edit` | `work_item` | propose | Title, description, priority, due date (`due`, or `clear_deadline`) |
 | `work_item.set_status` | `work_item` | propose | `todo`, `doing`, `done` or `cancelled`, for a plain task. Only its creator or an owner cancels |
 | `work_item.move` | `work_item` | propose | A step its type allows from its state, for a typed item; the item's actions say whether one is open to the caller |
@@ -69,7 +69,7 @@ Collab's rule is that an assistant acting for a person reads and drafts, and onl
 | `work_item.link` | `work_item` | propose | An https link to where its work is |
 | `work_item.send` | `work_item` | propose | Send it to a colleague: assigned down the person's reporting line, an offer to accept otherwise |
 
-Accepting, declining, claiming, deleting and list or settings administration aren't actions, so no assistant can draft them: people do them in the app, and agent teammates with their own tools.
+Accepting, declining, claiming, deleting and work group or settings administration aren't actions, so no assistant can draft them: people do them in the app, and agent teammates with their own tools.
 
 What an assistant made through `work_act` is listed for the person at `GET /v1/undo`, with the agent, until it's undone or the day is over. Everything an assistant did through `work_act` in the last 7 days, undoable or not, is at `GET /v1/done`, with its undo ID while it can still be undone: Workbench shows it under **Done for you**, with Undo where it can.
 
@@ -77,7 +77,7 @@ A draft is confirmed under the person's rights at the time. One whose task chang
 
 ## Agent tools
 
-An assistant acting for a person has the generated `work_describe`, `work_search`, `work_get` (with each link's total and first 5 objects), `work_links`, `work_propose`, `work_activity` (its drafts and what it did), `work_withdraw` (undo what it made through `work_act`, or drop a draft) and `work_act`, with collab's `work_people` and `work_history`, under `work:read`, `work:propose` and `work:act`. An undo through `work_withdraw` names the agent in the item's history. The manifest lists `auto_apply`: with `work:apply` too, which the person grants by letting their assistant act without asking, `work_act` also takes the `propose` actions, with no draft, and the event it writes has `auto_apply: true` in its detail. An agent teammate, whose run's principal is a tenant agent account, also has its own tools under `work:write` and `work:send`: nobody would confirm its drafts, so it acts as itself. The list is the same for every caller; a teammate's tool refuses anyone else and says to draft with `work_propose`. See [api.md](api.md#agent-tools-mcp).
+An assistant acting for a person has the generated `work_describe`, `work_search`, `work_get` (with each link's total and first 5 objects), `work_links`, `work_propose`, `work_activity` (its drafts and what it did), `work_withdraw` (undo what it made through `work_act`, or drop a draft) and `work_act`, with collab's `work_people` and `work_history`, under `work:read`, `work:propose` and `work:act`. An undo through `work_withdraw` names the agent in the item's history. The manifest lists `auto_apply`: with `work:apply` too, which the person grants by letting their assistant act without asking, `work_act` also takes the `propose` actions, with no draft, and the event it writes has `auto_apply: true` in its detail. An agent teammate, whose run's principal is a tenant agent account, also has its own tools under `work:write` and `work:send`, such as `work_brief`, `work_advance`, `work_ask` and `work_answer`: nobody would confirm its drafts, so it acts as itself. Hand-offs and questions aren't ontology objects yet. The work group is the same for every caller; a teammate's tool refuses anyone else and says to draft with `work_propose`. See [api.md](api.md#agent-tools-mcp).
 
 ## Checks
 

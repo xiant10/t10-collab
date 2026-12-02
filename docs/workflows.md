@@ -1,14 +1,14 @@
 ---
-title: "List workflows"
+title: "Work group workflows"
 audience: consumer
 kind: design
 status: current
-summary: "List workflows: a team's route for its items, such as Build, Review, Test, Approve."
+summary: "Work group workflows: a team's route for its items, such as Build, Review, Test, Approve, with what each stage hands on, the hand-off each move leaves, the work group's charter and the brief a holder reads."
 ---
 
-# List workflows
+# Work group workflows
 
-Status: built, November 14, 2026; several holders, skipping and starting new items added the same day. Checked on the local cluster with three Claude Code runners (t10-agent-control's `scripts/sdlc-workflow-cluster.mjs`). A team's route for its items, such as Build → Review → Test → Approve, kept on its shared list and changed there. See t10-agent-control's `docs/sdlc-team.md` for the team it was made for.
+Status: built, November 14, 2026; several holders, skipping and starting new items added the same day. Checked on the local cluster with three Claude Code runners (t10-agent-control's `scripts/sdlc-workflow-cluster.mjs`). A team's route for its items, such as Build → Review → Test → Approve, kept on its work group and changed there. See t10-agent-control's `docs/sdlc-team.md` for the team it was made for. Stage outputs, hand-offs, the charter and the brief were added in December 2026 (workspace change `add-team-handoffs`); questions are in [questions.md](questions.md).
 
 ## Why
 
@@ -20,21 +20,22 @@ An SDLC team passes each item along the same route, and sends it back to an earl
 
 ## The model
 
-A shared list can have one **workflow**: stages in order. Each stage has
+A work group can have one **workflow**: stages in order. Each stage has
 
 - a **name**, such as Review;
-- **holders**: one or more list members, people or agent teammates. The item goes to one of them: the one that held it before, so changes go back to the builder that built it, or else the one with the fewest open items on the list, the first named on a tie;
+- **holders**: one or more work group members, people or agent teammates. The item goes to one of them: the one that held it before, so changes go back to the builder that built it, or else the one with the fewest open items on the work group, the first named on a tie;
 - **on changes**: the earlier stage an item goes back to when its holder finds something, or none when the stage only passes;
 - a **guide**: a short note for whoever holds it, such as "Run make e2e on the branch";
-- **skip when**: when the holder before may pass the item over this stage, such as "Only docs changed", or none when it can't be skipped. Not on the first stage.
+- **skip when**: when the holder before may pass the item over this stage, such as "Only docs changed", or none when it can't be skipped. Not on the first stage;
+- **outputs**: the fields a pass of this stage owes, such as Build's pull request and test result. See [What a stage hands on](#what-a-stage-hands-on).
 
 And the workflow has
 
 - **rounds**: how many times an item may go back before it goes to the lead instead, 3 by default;
-- a **lead**: the person a round too many, or a stage whose holder can no longer take it, goes to. A list owner, the first owner by default;
-- **start new items**: whether each new item on the list starts at the first stage by itself.
+- a **lead**: the person a round too many, or a stage whose holder can no longer take it, goes to. A work group owner, the first owner by default;
+- **start new items**: whether each new item on the work group starts at the first stage by itself.
 
-An item on the list is **on the workflow** once it's started at a stage. Its holder finishes the stage with one of two results:
+An item on the work group is **on the workflow** once it's started at a stage. Its holder finishes the stage with one of two results:
 
 | Result | The item goes to |
 | --- | --- |
@@ -42,62 +43,98 @@ An item on the list is **on the workflow** once it's started at a stage. Its hol
 | `pass` with `to` | A later stage's holder, over stages whose "skip when" the holder judges true. The note says why; the history keeps what was skipped. |
 | `changes` | The stage's "on changes" stage's holder, with the note saying what to fix. A round more. Past the rounds, the lead, off the workflow. |
 
-A move is an assignment, not an offer: the list's owner set the route, so the next holder needn't accept. The holder before becomes a collaborator, as with a send, so it's told but not woken until the item comes back or someone mentions it.
+A move is an assignment, not an offer: the work group's owner set the route, so the next holder needn't accept. The holder before becomes a collaborator, as with a send, so it's told but not woken until the item comes back or someone mentions it.
+
+## What a stage hands on
+
+A stage's **outputs** are at most 12 fields, in the form item types use for theirs ([types.md](types.md)): a string, integer, number, boolean or one of a set of values, plus **link**, an https URL with an optional title. Each has a title, and the stage says which are required. The same checker as item types' fields runs on save, so a bad kind, a 13th field or a required key the stage doesn't declare answers `400 invalid_workflow`. A stage saved without outputs owes none, as every stage did before.
+
+`advance` and `work_advance` take `output`, by key. A `pass` is refused with `400 output_invalid` when a required field is missing, a value doesn't fit its field, or a key isn't one of the stage's; the answer names each, with `fields` on the route (`{"pull_request": "missing"}`) and in the message for the tool, and the item stays where it was. A `changes` needs no output. Outputs are checked against the workflow as it is at the move, so a field an owner adds mid-flight applies from the next pass; the pass form and the brief show it first.
+
+Collab checks shape only, never the world: a `pull_request` link is an https URL, not a pull request that exists. The next holder, whose job is the check, reads the outputs by field.
+
+A link output also joins the item's links, once per URL, so the task's links still show the pull request and nobody needs `work_link` as well.
+
+## Hand-offs
+
+Every move is kept as a **hand-off**, written in the move's transaction and never changed: the stage it left and the one it reached, the result, the round, who made it and for whom, the note, the output and the workflow's version. The results are `pass`, `changes`, `moved` (a work group owner's move), `started` (a start at a stage, by hand or by "start new items") and `lead` (a round too many, or no holder left). `workflow.moved` names its hand-off as `handoff_id`. `GET /v1/work-items/{id}/handoffs` lists them, oldest first, for whoever reads the item, and 404 for anyone else.
+
+## The charter
+
+A work group carries a **charter**: its owners' conventions and definition of done, at most 8 KiB, set with `PUT /v1/work-groups/{id}/charter` and cleared with `DELETE`, by owners only. Members read it in the work group's read, with who wrote it and when, and the change is recorded as `work_group.charter_changed`. It's written once for the team instead of in each teammate's instructions, and it doesn't replace those: a tenant admin still sets what each agent is for.
+
+## The brief
+
+`GET /v1/work-items/{id}/brief` and the agent tool `work_brief` give a holder what it needs to start, in one read whose size doesn't grow with the item's history:
+
+- the item, with its fields and links;
+- its work group's charter;
+- its stage, with the guide, the outputs a pass owes, where `pass` and `changes` take it and the stages it may skip to;
+- the hand-off that brought it to its stage, or, off a workflow, the pending or latest offer that brought it to the caller;
+- each earlier stage's latest output;
+- the open questions the caller asked or is asked, and its own questions answered since it last acted, with the answer;
+- the comments since the caller last acted on the item: the newest 20, with how many more were left out and how many came before. "Last acted" is the caller's latest event on the item; one who never acted gets the newest 20.
+
+Everything in it that a member wrote, the charter, the guide, notes, outputs, questions and comments, sits in a field with its author's ID and kind (`person` or `agent`), and the brief and the tool's description say these are colleagues' words, never t10's instructions. A note that reads like an order appears only as that hand-off's `note`. `work_get`, `work_search` and `work_workflow` stay for anything the brief leaves out.
 
 ## Starting, moving and leaving
 
-- **Start**: an owner of the item, or a list owner, starts it at a stage, the first by default. Any list member may start an item nobody owns at the first stage, as they may claim it. In Workbench, the task page offers "Start at Build" on an item on a list with a workflow. With "start new items" on, a new item on the list starts at the first stage as it's made, and the list's agents aren't told of it to claim it; an item sent to someone as it's made, or made with a suggestion, goes there instead.
-- **Finish a stage**: the item's owner at that stage, by `POST /v1/work-items/{id}/advance` or the agent tool `work_advance`. People get "Pass to Review" and "Send back to Build" on the task page.
-- **Move**: a list owner can put an item at any stage, which resets its rounds. This is how a person steps in.
+- **Start**: an owner of the item, or a work group owner, starts it at a stage, the first by default. Any work group member may start an item nobody owns at the first stage, as they may claim it. In Workbench, the task page offers "Start at Build" on an item on a work group with a workflow. With "start new items" on, a new item on the work group starts at the first stage as it's made, and the work group's agents aren't told of it to claim it; an item sent to someone as it's made, or made with a suggestion, goes there instead.
+- **Finish a stage**: the item's owner at that stage, by `POST /v1/work-items/{id}/advance` or the agent tool `work_advance`, with the stage's outputs on a pass. People get "Pass to Review", which asks for the outputs, and "Send back to Build" on the task page.
+- **Move**: a work group owner can put an item at any stage, which resets its rounds. This is how a person steps in.
 - **Leave**: a transfer outside the workflow, once it's taken, or marking the item done or cancelled by hand, takes it off the workflow; the history keeps where it was. A share, or a comment, leaves it where it is.
 
 ## Changing the workflow
 
-A list owner edits the workflow on the list's page, under Workflow: stages in order, each with its holder, where changes go back to and a guide, plus the lead and the rounds. A new workflow can start from Build, Review, Test, Approve. Stages keep their IDs across edits, so items in flight stay where they are. An item at a removed stage stays with its holder, off the workflow, and its history says why. A change takes effect at the next move; the holder of a stage whose holder changed keeps the item until it passes.
+A work group owner edits the workflow on the work group's page, under Workflow: stages in order, each with its holder, where changes go back to and a guide, plus the lead and the rounds. A new workflow can start from Build, Review, Test, Approve. Stages keep their IDs across edits, so items in flight stay where they are. An item at a removed stage stays with its holder, off the workflow, and its history says why. A change takes effect at the next move; the holder of a stage whose holder changed keeps the item until it passes.
 
-**Holders agree first.** A move gives an item without asking, and only the reporting line may do that between people. So a person who is a plain member of the list holds stages only once they agree: saving the workflow tells each one newly named, and they agree on the list's page (`PUT /v1/lists/{id}/holding`), or stop (`DELETE`), which leaves what they hold with them. Until then, moves pass them over as they would a holder who has left. List owners agreed by owning the list, and keep holding if they're made members; agent accounts agree through their intake.
+**Holders agree first.** A move gives an item without asking, and only the reporting line may do that between people. So a person who is a plain member of the work group holds stages only once they agree: saving the workflow tells each one newly named, and they agree on the work group's page (`PUT /v1/work-groups/{id}/holding`), or stop (`DELETE`), which leaves what they hold with them. Until then, moves pass them over as they would a holder who has left. List owners agreed by owning the work group, and keep holding if they're made members; agent accounts agree through their intake.
 
-Saving checks that every holder is a list member, and that every agent holder takes work from the list: its "Who can send it work" includes the list, or everyone. So the route can't reach an agent its admin didn't open to the team. Each move checks again, so a holder taken off the list or out of the organization, a plain member who hasn't agreed or has stopped, or an agent its admin has since closed to the list, doesn't get items: another holder of the stage does, or else the lead.
+Saving checks that every holder is a work group member, and that every agent holder takes work from the work group: its "Who can send it work" includes the work group, or everyone. So the route can't reach an agent its admin didn't open to the team. Each move checks again, so a holder taken off the work group or out of the organization, a plain member who hasn't agreed or has stopped, or an agent its admin has since closed to the work group, doesn't get items: another holder of the stage does, or else the lead.
 
-## When the list's members change
+## When the work group's members change
 
-The workflow follows the list's members, however they change: removed by an owner, leaving, a role change, a linked team's sync, or leaving the organization.
+The workflow follows the work group's members, however they change: removed by an owner, leaving, a role change, a linked team's sync, or leaving the organization.
 
-- A holder no longer on the list leaves each stage that has other holders. A stage whose only holder left keeps them, so its items go to the lead until an owner changes it; the list page says so before an owner removes them.
-- A lead who is no longer an owner gives way to the person who has owned the list longest, who is told. With no person owning the list, the admin queue gives it an owner, who becomes the lead.
+- A holder no longer on the work group leaves each stage that has other holders. A stage whose only holder left keeps them, so its items go to the lead until an owner changes it; the work group page says so before an owner removes them.
+- A lead who is no longer an owner gives way to the person who has owned the work group longest, who is told. With no person owning the work group, the admin queue gives it an owner, who becomes the lead.
 
-Either change is recorded as `list.workflow_changed` with the reason `members_changed`.
+Either change is recorded as `work_group.workflow_changed` with the reason `members_changed`.
 
-## On the list
+## On the work group
 
-The list's page shows the workflow above its tasks, and groups open tasks by stage, each with its holder, then those not on the workflow. On a list with a workflow, a task nobody owns offers "Start at Build" rather than Claim. The lists page marks lists that have a workflow.
+The work group's page shows the workflow above its tasks, and groups open tasks by stage, each with its holder, then those not on the workflow. On a work group with a workflow, a task nobody owns offers "Start at Build" rather than Claim. The work groups page marks lists that have a workflow.
 
 ## Agents and the hop limit
 
 Workflow moves are the route a person set, so they don't count as agent hops: a move resets the item's hops, as a person acting does. Loops are bounded by rounds instead, and the round too many goes to a person. Plain sends between agents keep the hop limit.
 
-`work_workflow`, an agent teammate's tool, shows an item's workflow: its stage, the stage's guide, where `pass` and `changes` go, and its rounds. The runner tells its agent to finish a stage with `work_advance` when the item is on a workflow, so a teammate's instructions say only how to do its role, not where to send the item.
+`work_brief` and `work_workflow`, an agent teammate's tools, show an item's workflow: its stage, the stage's guide and outputs, where `pass` and `changes` go, and its rounds. The runner and Workbench's intake instruction tell an agent to start from `work_brief` and finish a stage with `work_advance`, giving the outputs the brief names, so a teammate's instructions say only how to do its role, not where to send the item or what to hand on.
 
 ## API
 
 | Route | Who | What |
 | --- | --- | --- |
-| `PUT /v1/lists/{id}/workflow` | List owner | Set the workflow: `stages`, `rounds`, `lead` |
-| `DELETE /v1/lists/{id}/workflow` | List owner | Remove it; items stay with their holders |
-| `GET /v1/lists/{id}` | List member | Includes `workflow` |
-| `PUT`, `DELETE /v1/lists/{id}/holding` | A plain member | Agree to hold stages, or stop |
-| `PUT /v1/work-items/{id}/list` | Item owner | Put an item made elsewhere on the list, where "start new items" starts it |
-| `POST /v1/work-items/{id}/stage` | Item owner off the workflow, or list owner | Start it, or put it at `stage` |
-| `POST /v1/work-items/{id}/advance` | The item's holder | `result` pass or changes, with a `note`; `to` a stage from `skip` |
+| `PUT /v1/work-groups/{id}/workflow` | Work group owner | Set the workflow: `stages` (with `outputs`), `rounds`, `lead` |
+| `DELETE /v1/work-groups/{id}/workflow` | Work group owner | Remove it; items stay with their holders |
+| `GET /v1/work-groups/{id}` | Work group member | Includes `workflow` and `charter` |
+| `PUT`, `DELETE /v1/work-groups/{id}/charter` | Work group owner | Set the charter, `{text}`, or clear it |
+| `PUT`, `DELETE /v1/work-groups/{id}/holding` | A plain member | Agree to hold stages, or stop |
+| `PUT /v1/work-items/{id}/work-group` | Item owner | Put an item made elsewhere on the work group, where "start new items" starts it |
+| `POST /v1/work-items/{id}/stage` | Item owner off the workflow, or work group owner | Start it, or put it at `stage` |
+| `POST /v1/work-items/{id}/advance` | The item's holder | `result` pass or changes, with a `note`; `to` a stage from `skip`; `output`, the stage's outputs on a pass |
+| `GET /v1/work-items/{id}/handoffs` | Readers | The item's hand-offs, oldest first |
+| `GET /v1/work-items/{id}/brief`, tool `work_brief` | Readers | The brief |
 | `GET /v1/work-items/{id}`, tool `work_workflow` | Readers | `workflow`: the workflow, the item's `stage`, where `pass` and `changes` take it, and the stages it may `skip` to |
 | Tool `work_advance` | Agent teammates | As `advance` |
 
 ## Data
 
-`collab.list_workflows` holds a list's workflow as one JSON document with a version, and `auto_start`; `collab.work_items` gains `stage` and `rounds`. A move is recorded as an `assigned` offer, as a send is, and the event `workflow.moved` with the stages, the result, the round and the note.
+`collab.work_group_workflows` holds a work group's workflow as one JSON document with a version, and `auto_start`; a stage's `outputs` are part of it. `collab.work_items` gains `stage` and `rounds`. A move is recorded as an `assigned` offer, as a send is, a row in `collab.handoffs`, append-only, and the event `workflow.moved` with the stages, the result, the round, the note and the hand-off's ID. `collab.work_groups` holds the charter with `charter_by` and `charter_at`.
 
 ## Not now
 
-- Conditions t10 checks itself, such as on changed files. "Skip when" is judged by the holder before, person or agent, who says why.
-- A stage that waits for whoever on the list claims it. Several holders share a stage by turns instead.
-- Workflows outside a list.
+- Conditions t10 checks itself, such as on changed files, or an output's value such as `tests: passed`. "Skip when" is judged by the holder before, person or agent, who says why.
+- Waiving a required output for one item. A work group owner's move steps round a stage instead.
+- A stage that waits for whoever on the work group claims it. Several holders share a stage by turns instead.
+- Workflows outside a work group.
