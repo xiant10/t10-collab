@@ -748,7 +748,7 @@ paths:
       - {$ref: "#/components/parameters/id"}
     post:
       summary: Finish the caller's stage of an item on its work group's workflow
-      description: pass moves it to the next stage's holder, or marks it done after the last stage; changes sends it back to the stage's on_changes stage, or to the workflow's lead past its rounds. A pass with to goes to a later stage over stages that may be skipped. See docs/workflows.md.
+      description: pass moves it to the next stage's holder, or marks it done after the last stage; changes sends it back to the stage's on_changes stage, or to the workflow's lead past its rounds. At a stage that goes on to several ways, a pass names one with to, or answers choose_way. A pass with to may instead go to a later stage over stages that may be skipped. See docs/workflows.md.
       operationId: advanceWorkItem
       requestBody:
         required: true
@@ -759,8 +759,8 @@ paths:
               required: [result]
               properties:
                 result: {type: string, enum: [pass, changes]}
-                note: {type: string, maxLength: 2000, description: Needed with changes, to say what to fix, and with to, to say why the stages skipped don't apply}
-                to: {type: string, description: With pass, a stage from the item's workflow skip list}
+                note: {type: string, maxLength: 2000, description: Needed with changes, to say what to fix, and with a to from the skip list, to say why the stages skipped don't apply}
+                to: {type: string, description: "With pass, one of the stage's ways, or a stage from the item's workflow skip list"}
                 output: {type: object, description: "With pass, the stage's outputs by key. A link is an https URL or {url, title}. A pass missing a required field, with a value that doesn't fit or a key the stage doesn't declare answers output_invalid with fields naming each; changes needs none"}
       responses:
         "200": {$ref: "#/components/responses/Item"}
@@ -1544,6 +1544,16 @@ components:
         holder: {type: string, description: The first of holders; on input, one holder when holders is left out}
         skip_when: {type: string, maxLength: 300, description: When the holder before may pass over this stage; not on the first stage}
         on_changes: {type: string, description: An earlier stage an item goes back to when its holder finds something}
+        next:
+          type: array
+          maxItems: 4
+          description: "The ways this stage goes on to, each to a later stage. Left out, it goes on to the next stage in order, or to done after the last. With two or more, each needs a when. Not on the last stage; every stage must be reachable from the first, or the save answers invalid_workflow"
+          items:
+            type: object
+            required: [stage]
+            properties:
+              stage: {type: string, description: A later stage's id}
+              when: {type: string, maxLength: 300, description: "When to take this way, such as it's a bug; may be empty on a stage's only way"}
         guide: {type: string, maxLength: 2000}
         outputs:
           type: object
@@ -1619,6 +1629,7 @@ components:
         to: {type: string, description: Left out when the stage has several holders}
         holders: {type: array, items: {type: string}}
         skips: {type: array, items: {type: string}, description: The stages a skip passes over}
+        when: {type: string, description: "On a way: when to take it"}
         done: {type: boolean}
         reason: {type: string, enum: [rounds, holder_gone]}
     Settings:
@@ -1689,6 +1700,7 @@ components:
             workflow: {$ref: "#/components/schemas/Workflow"}
             stage: {oneOf: [{$ref: "#/components/schemas/Stage"}, {type: "null"}]}
             pass: {$ref: "#/components/schemas/Step"}
+            ways: {type: array, items: {$ref: "#/components/schemas/Step"}, description: "When the stage goes on to several ways: each, with its when. pass is then left out"}
             changes: {$ref: "#/components/schemas/Step"}
             skip: {type: array, items: {$ref: "#/components/schemas/Step"}, description: Later stages a pass may go to instead}
             rounds: {type: integer}
@@ -1775,6 +1787,7 @@ components:
         - not_on_workflow
         - no_way_back
         - cant_skip
+        - choose_way
         - offer_exists
         - offer_not_pending
         - org_unavailable

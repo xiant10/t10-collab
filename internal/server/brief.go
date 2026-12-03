@@ -101,8 +101,10 @@ type briefStage struct {
 	SkipWhen string         `json:"skip_when,omitempty"`
 	Outputs  *types.Outputs `json:"outputs,omitempty"`
 	// Pass, Changes and Skip are where each result takes the item, as
-	// work_workflow gives them.
+	// work_workflow gives them. Ways replaces Pass when the stage goes on to
+	// several: pass to the one whose when holds.
 	Pass    *offers.Step  `json:"pass,omitempty"`
+	Ways    []offers.Step `json:"ways,omitempty"`
 	Changes *offers.Step  `json:"changes,omitempty"`
 	Skip    []offers.Step `json:"skip,omitempty"`
 	Rounds  int           `json:"rounds"`
@@ -224,7 +226,7 @@ func (s *Server) brief(ctx context.Context, c policy.Caller, id string) (Brief, 
 		st := place.Stage
 		b.Stage = &briefStage{
 			ID: st.ID, Name: st.Name, Guide: words(st.Guide, wf.UpdatedBy), SkipWhen: st.SkipWhen, Outputs: st.Outputs,
-			Pass: place.Pass, Changes: place.Changes, Skip: place.Skip, Rounds: place.Rounds, MaxRounds: wf.Rounds, Lead: wf.Lead,
+			Pass: place.Pass, Ways: place.Ways, Changes: place.Changes, Skip: place.Skip, Rounds: place.Rounds, MaxRounds: wf.Rounds, Lead: wf.Lead,
 		}
 		into, err := s.Offers.LatestInto(ctx, c.TenantID, item.ID, st.ID)
 		if err != nil {

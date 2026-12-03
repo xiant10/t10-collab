@@ -27,7 +27,8 @@ A work group can have one **workflow**: stages in order. Each stage has
 - **on changes**: the earlier stage an item goes back to when its holder finds something, or none when the stage only passes;
 - a **guide**: a short note for whoever holds it, such as "Run make e2e on the branch";
 - **skip when**: when the holder before may pass the item over this stage, such as "Only docs changed", or none when it can't be skipped. Not on the first stage;
-- **outputs**: the fields a pass of this stage owes, such as Build's pull request and test result. See [What a stage hands on](#what-a-stage-hands-on).
+- **outputs**: the fields a pass of this stage owes, such as Build's pull request and test result. See [What a stage hands on](#what-a-stage-hands-on);
+- **goes on to**: the next stage in order by default, or up to 4 **ways**, each to a later stage with a **when**, such as "it's a bug". See [Branches](#branches).
 
 And the workflow has
 
@@ -39,11 +40,22 @@ An item on the work group is **on the workflow** once it's started at a stage. I
 
 | Result | The item goes to |
 | --- | --- |
-| `pass` | The next stage's holder. Passing the last stage marks the item done. |
+| `pass` | The next stage's holder, or the holder of the stage its one way goes to. Passing the last stage marks the item done. |
+| `pass` with `to` a way | At a stage with two or more ways, the holder of the way's stage, which the holder picks by its "when". No note needed; the history keeps the way's "when". |
 | `pass` with `to` | A later stage's holder, over stages whose "skip when" the holder judges true. The note says why; the history keeps what was skipped. |
 | `changes` | The stage's "on changes" stage's holder, with the note saying what to fix. A round more. Past the rounds, the lead, off the workflow. |
 
 A move is an assignment, not an offer: the work group's owner set the route, so the next holder needn't accept. The holder before becomes a collaborator, as with a send, so it's told but not woken until the item comes back or someone mentions it.
+
+## Branches
+
+A stage's ways make the workflow branch either/or: Triage goes on to Fix "when it's a bug" and to Design "when it's a feature", and Fix and Build both go on to Review, where the ways meet again. A task is only ever at one stage, so a meeting stage waits for nothing.
+
+- Ways only go forward in the list, the last stage has none, and every stage must be reachable from the first. A save that breaks this answers `400 invalid_workflow`, so every route ends.
+- At a stage with one way, `pass` goes there, over any stages between, which aren't recorded as skipped.
+- At a stage with two or more ways, the place lists `ways`, each with its `when`, and no `pass`. The holder passes `to` one of them; a `pass` without `to` answers `409 choose_way`. The event's detail keeps the `when`.
+- Skips walk single ways only: a pass can't skip over a stage that has to choose.
+- "On changes" still names one earlier stage, so a stage where ways meet sends every item back to the same stage.
 
 ## What a stage hands on
 
@@ -132,10 +144,10 @@ An agent teammate's run can end without passing, sending back, asking or sending
 | `PUT`, `DELETE /v1/work-groups/{id}/holding` | A plain member | Agree to hold stages, or stop |
 | `PUT /v1/work-items/{id}/work-group` | Item owner | Put an item made elsewhere on the work group, where "start new items" starts it |
 | `POST /v1/work-items/{id}/stage` | Item owner off the workflow, or work group owner | Start it, or put it at `stage` |
-| `POST /v1/work-items/{id}/advance` | The item's holder | `result` pass or changes, with a `note`; `to` a stage from `skip`; `output`, the stage's outputs on a pass |
+| `POST /v1/work-items/{id}/advance` | The item's holder | `result` pass or changes, with a `note`; `to` one of `ways`, or a stage from `skip`; `output`, the stage's outputs on a pass |
 | `GET /v1/work-items/{id}/handoffs` | Readers | The item's hand-offs, oldest first |
 | `GET /v1/work-items/{id}/brief`, tool `work_brief` | Readers | The brief |
-| `GET /v1/work-items/{id}`, tool `work_workflow` | Readers | `workflow`: the workflow, the item's `stage`, where `pass` and `changes` take it, and the stages it may `skip` to |
+| `GET /v1/work-items/{id}`, tool `work_workflow` | Readers | `workflow`: the workflow, the item's `stage`, where `pass` (or each of its `ways`) and `changes` take it, and the stages it may `skip` to |
 | Tool `work_advance` | Agent teammates | As `advance` |
 
 ## Data
@@ -144,7 +156,9 @@ An agent teammate's run can end without passing, sending back, asking or sending
 
 ## Not now
 
-- Conditions t10 checks itself, such as on changed files, or an output's value such as `tests: passed`. "Skip when" is judged by the holder before, person or agent, who says why.
+- Conditions t10 checks itself, such as on changed files, or an output's value such as `tests: passed`. "Skip when" and a way's "when" are judged by the holder, person or agent.
+- Parallel stages, where a task sits at two stages at once and a meeting stage waits for both.
+- Changes that go back the way the item came, at a stage where ways meet.
 - Waiving a required output for one item. A work group owner's move steps round a stage instead.
 - A stage that waits for whoever on the work group claims it. Several holders share a stage by turns instead.
 - Workflows outside a work group.

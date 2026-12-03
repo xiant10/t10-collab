@@ -146,7 +146,7 @@ func (s *Server) tools() []tool {
 		},
 		{
 			name:        "work_workflow",
-			description: "For agent teammates only. Where a work item stands on its work group's workflow: its stage, the stage's guide, and where pass and changes take it, for work_advance. For a module's typed item, the moves you may take now with work_transition, with what each requires, and its version.",
+			description: "For agent teammates only. Where a work item stands on its work group's workflow: its stage, the stage's guide, and where pass and changes take it, for work_advance; at a stage that goes on to several, ways lists each with its when instead of pass. For a module's typed item, the moves you may take now with work_transition, with what each requires, and its version.",
 			action:      policy.ActionRead,
 			agentOnly:   true,
 			schema:      object([]string{"id"}, map[string]any{"id": text(id)}),
@@ -330,14 +330,14 @@ func (s *Server) tools() []tool {
 		},
 		{
 			name:        "work_advance",
-			description: "For agent teammates only. Finish your stage of a work item on a workflow, as work_brief shows it: pass sends it to the next stage, or marks it done after the last, and gives as output the fields the stage owes, by key, from the brief's stage outputs; changes sends it back to the stage that fixes it, with a note saying what to fix, and needs no output. An output_invalid answer names each field that's missing or doesn't fit: fix those and pass again. A pass may skip a stage whose skip_when holds: give to, a stage from the workflow's skip list, and say in the note why it holds. Use it instead of work_send when the item has a stage.",
+			description: "For agent teammates only. Finish your stage of a work item on a workflow, as work_brief shows it: pass sends it to the next stage, or marks it done after the last, and gives as output the fields the stage owes, by key, from the brief's stage outputs; changes sends it back to the stage that fixes it, with a note saying what to fix, and needs no output. An output_invalid answer names each field that's missing or doesn't fit: fix those and pass again. When the stage lists ways instead of pass, pass with to, the stage of the way whose when holds, and say in the note why; a pass without to answers choose_way. A pass may skip a stage whose skip_when holds: give to, a stage from the workflow's skip list, and say in the note why it holds. Use it instead of work_send when the item has a stage.",
 			action:      policy.ActionSend,
 			agentOnly:   true,
 			schema: object([]string{"id", "result", "note"}, map[string]any{
 				"id":     text(id),
 				"result": choice("pass when your stage's check is good, changes when something must be fixed first", offers.ResultPass, offers.ResultChanges),
-				"note":   text("What you did and found; with changes, what to fix; with to, why the stages skipped don't apply"),
-				"to":     text("With pass: a later stage to go to instead of the next, from the workflow's skip list"),
+				"note":   text("What you did and found; with changes, what to fix; with to, why that way's when holds, or why the stages skipped don't apply"),
+				"to":     text("With pass: the stage of the way whose when holds, from the stage's ways; or a later stage to go to instead of the next, from the workflow's skip list"),
 				"output": map[string]any{"type": "object", "description": "With pass: the stage's outputs by key, as work_brief lists them. A link is an https URL, or {url, title}"},
 			}),
 			run: args(func(ctx context.Context, c policy.Caller, a struct {

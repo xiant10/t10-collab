@@ -102,10 +102,10 @@ A work group may carry a workflow: stages, each with holders, that items move th
 
 | Method and path | Does |
 | --- | --- |
-| `PUT /v1/work-groups/{id}/workflow` | Set it, as a work group owner: `{stages, rounds?, lead?, auto_start?}`. A stage is `{id?, name, holders, skip_when?, on_changes?, guide?, outputs?}`, and `outputs` is `{properties, order?, required?}` in the form item types' fields take, plus the kind `link`, at most 12. Bad outputs answer `400 invalid_workflow` |
+| `PUT /v1/work-groups/{id}/workflow` | Set it, as a work group owner: `{stages, rounds?, lead?, auto_start?}`. A stage is `{id?, name, holders, skip_when?, on_changes?, guide?, outputs?, next?}`, where `next` is at most 4 ways, `{stage, when?}`, each to a later stage, with a `when` on each when there are two or more, and `outputs` is `{properties, order?, required?}` in the form item types' fields take, plus the kind `link`, at most 12. Bad outputs, and ways that don't always end (to a stage that isn't later, a split without a `when`, a way after the last stage, a stage nothing reaches), answer `400 invalid_workflow` |
 | `DELETE /v1/work-groups/{id}/workflow` | Remove it. Items stay with their holders |
 | `POST /v1/work-items/{id}/stage` | Start an item on the workflow, or, as a work group owner, put it at `stage`. Its rounds start over |
-| `POST /v1/work-items/{id}/advance` | Finish the caller's stage: `{result: "pass" or "changes", note?, to?, output?}`. `changes` needs a `note`, and `to` passes over stages that may be skipped. A `pass` gives the stage's outputs by key, and one that doesn't do answers `400 output_invalid` with `fields`, each key as `missing`, `invalid` or `unknown`. A link output joins the item's links |
+| `POST /v1/work-items/{id}/advance` | Finish the caller's stage: `{result: "pass" or "changes", note?, to?, output?}`. `changes` needs a `note`. At a stage that goes on to several ways, a `pass` names one with `to`, or answers `409 choose_way`; otherwise `to` passes over stages that may be skipped, with a `note`. A `pass` gives the stage's outputs by key, and one that doesn't do answers `400 output_invalid` with `fields`, each key as `missing`, `invalid` or `unknown`. A link output joins the item's links |
 | `GET /v1/work-items/{id}/handoffs` | The item's hand-offs, oldest first: each move with its stages, result, round, who, note and output |
 | `GET /v1/work-items/{id}/brief` | What a holder reads to start, in one bounded read. See [workflows.md](workflows.md#the-brief) |
 | `PUT`, `DELETE /v1/work-groups/{id}/charter` | Set the work group's charter, `{text}` of at most 8 KiB, or clear it, as a work group owner |
@@ -272,7 +272,7 @@ collab's log lines carry the request's `trace_id` and its `tenant_id`, and an ag
 | `item_closed`, `work_group_archived` | 409 | It's done, cancelled or archived |
 | `managed_by_unit` | 409 | The member comes from the work group's unit link |
 | `offer_exists`, `offer_not_pending`, `client_ref_reused` | 409 | An offer is already pending, it's already answered, or the `client_ref` was used for something else |
-| `not_on_workflow`, `no_way_back`, `cant_skip` | 409 | Workflow moves that don't apply |
+| `not_on_workflow`, `no_way_back`, `cant_skip`, `choose_way` | 409 | Workflow moves that don't apply |
 | `question_open`, `not_open` | 409 | The asker already waits on an answer on this item; the question was answered, withdrawn or closed first |
 | `too_many_links` | 409 | The item has 20 links |
 | `not_for_type` | 409 | The item's type doesn't allow it, such as a work group or collaborator on a `participants` item |

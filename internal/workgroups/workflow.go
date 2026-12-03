@@ -24,6 +24,8 @@ const (
 	maxStageName  = 60
 	maxGuide      = 2000
 	maxSkipWhen   = 300
+	maxWays       = 4
+	maxWhen       = 300
 	maxHolders    = 8
 	defaultRounds = 3
 	maxRounds     = 20
@@ -39,6 +41,10 @@ var (
 	// ErrBadOutputs means a stage's outputs aren't valid: more than 12 fields, a
 	// kind it doesn't know, or a required key it doesn't declare.
 	ErrBadOutputs = errors.New("a stage's outputs aren't valid")
+	// ErrBadWays means the ways between stages don't always end: a way to a
+	// stage that isn't later, a split without a when on each way, a way after
+	// the last stage, or a stage nothing passes to.
+	ErrBadWays = errors.New("a stage's ways aren't valid: each goes to a later stage, a split names when for each, and every stage is reached")
 )
 
 // Stage is one step of a workflow.
@@ -65,6 +71,29 @@ type Stage struct {
 	// Outputs are the fields a pass of this stage fills, such as the pull
 	// request a build opened. A stage saved without them owes none.
 	Outputs *types.Outputs `json:"outputs,omitempty"`
+	// Next are the ways the stage goes on to, each to a later stage. With none it
+	// goes on to the next stage in order, or to done after the last; with two or
+	// more the holder picks one by its When. See docs/workflows.md.
+	Next []Way `json:"next,omitempty"`
+}
+
+// Way is a stage a stage goes on to, and when: such as "it's a bug". When may
+// be empty on a stage's only way.
+type Way struct {
+	Stage string `json:"stage"`
+	When  string `json:"when,omitempty"`
+}
+
+// Ways returns the stages the stage at i goes on to, by ID, in order: its own
+// ways, or else the next stage, or none after the last.
+func (w Workflow) Ways(i int) []Way {
+	if len(w.Stages[i].Next) > 0 {
+		return w.Stages[i].Next
+	}
+	if i+1 < len(w.Stages) {
+		return []Way{{Stage: w.Stages[i+1].ID}}
+	}
+	return nil
 }
 
 // fill sets Holders and Holder from each other, for a stage saved with only
@@ -166,6 +195,49 @@ func (in *WorkflowInput) clean(caller string) error {
 			return ErrInvalid
 		}
 		seen[st.ID] = true
+	}
+	return checkWays(in.Stages)
+}
+
+// checkWays checks the ways between stages, once each stage has its ID: each
+// goes to a later stage, a split names each way's when and each stage once,
+// the last stage goes on to done, and every stage can be reached from the
+// first. With ways only forward, every route ends.
+func checkWays(stages []Stage) error {
+	at := make(map[string]int, len(stages))
+	for i, st := range stages {
+		at[st.ID] = i
+	}
+	reached := make([]bool, len(stages))
+	reached[0] = true
+	for i := range stages {
+		st := &stages[i]
+		if len(st.Next) > maxWays || (i == len(stages)-1 && len(st.Next) > 0) {
+			return ErrBadWays
+		}
+		if len(st.Next) == 0 {
+			if reached[i] && i+1 < len(stages) {
+				reached[i+1] = true
+			}
+			continue
+		}
+		var to []string
+		for j := range st.Next {
+			way := &st.Next[j]
+			way.When = strings.TrimSpace(way.When)
+			k, ok := at[way.Stage]
+			if !ok || k <= i || slices.Contains(to, way.Stage) || utf8.RuneCountInString(way.When) > maxWhen ||
+				(len(st.Next) > 1 && way.When == "") {
+				return ErrBadWays
+			}
+			to = append(to, way.Stage)
+			if reached[i] {
+				reached[k] = true
+			}
+		}
+	}
+	if slices.Contains(reached, false) {
+		return ErrBadWays
 	}
 	return nil
 }

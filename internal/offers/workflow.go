@@ -62,6 +62,9 @@ var (
 	// ErrCantSkip means a pass asked to go to a stage it can't reach: a later
 	// one with only stages that may be skipped between.
 	ErrCantSkip = errors.New("the item can pass only to the next stage, or over stages that may be skipped")
+	// ErrChooseWay means a pass didn't name a way at a stage that goes on to
+	// several: it must pass to one of them.
+	ErrChooseWay = errors.New("this stage goes on to several ways: pass to one of them")
 )
 
 // Step is where a result would take an item.
@@ -75,7 +78,9 @@ type Step struct {
 	Holders []string `json:"holders,omitempty"`
 	// Skips are the stages a skip passes over.
 	Skips []string `json:"skips,omitempty"`
-	Done  bool     `json:"done,omitempty"`
+	// When says when to take this way, at a stage that goes on to several.
+	When string `json:"when,omitempty"`
+	Done bool   `json:"done,omitempty"`
 	// Reason says why it leaves the workflow: rounds when it went back too
 	// often, so it goes to the lead.
 	Reason string `json:"reason,omitempty"`
@@ -88,9 +93,12 @@ type Place struct {
 	// Stage is the item's stage, nil when it isn't on the workflow.
 	Stage *workgroups.Stage `json:"stage"`
 	// Pass and Changes are where each result takes it. Changes is nil when the
-	// stage only passes.
+	// stage only passes. Pass is nil when the stage goes on to several ways.
 	Pass    *Step `json:"pass,omitempty"`
 	Changes *Step `json:"changes,omitempty"`
+	// Ways are where a pass may go when the stage goes on to several: the
+	// holder picks one by its when.
+	Ways []Step `json:"ways,omitempty"`
 	// Skip are the later stages a pass may go to instead, over stages whose
 	// skip_when the holder judges true.
 	Skip   []Step `json:"skip,omitempty"`
@@ -118,6 +126,19 @@ func (s *Service) PlaceOf(ctx context.Context, tenantID string, item workitems.I
 	return place(wf, item), nil
 }
 
+// wayTo is a pass along a way, and the place of the stage it goes to.
+func wayTo(wf *workgroups.Workflow, way workgroups.Way) (Step, int) {
+	st, k, _ := wf.Stage(way.Stage)
+	step := stepTo(st)
+	step.When = way.When
+	return step, k
+}
+
+func indexOf(wf *workgroups.Workflow, stageID string) int {
+	_, i, _ := wf.Stage(stageID)
+	return i
+}
+
 func place(wf *workgroups.Workflow, item workitems.Item) *Place {
 	p := &Place{Workflow: wf, Rounds: item.Rounds}
 	st, i, ok := wf.Stage(item.Stage)
@@ -125,18 +146,34 @@ func place(wf *workgroups.Workflow, item workitems.Item) *Place {
 		return p
 	}
 	p.Stage = &st
-	if i == len(wf.Stages)-1 {
+	ways := wf.Ways(i)
+	switch len(ways) {
+	case 0:
 		p.Pass = &Step{Done: true}
-	} else {
-		next := stepTo(wf.Stages[i+1])
+	case 1:
+		next, _ := wayTo(wf, ways[0])
 		p.Pass = &next
+	default:
+		for _, way := range ways {
+			step, _ := wayTo(wf, way)
+			p.Ways = append(p.Ways, step)
+		}
 	}
+	// A pass may go over a stage the holder judges may be skipped, along single
+	// ways only: a stage that goes on to several needs its holder to choose.
 	var skips []string
-	for j := i + 1; j < len(wf.Stages)-1 && wf.Stages[j].SkipWhen != ""; j++ {
-		skips = append(skips, wf.Stages[j].ID)
-		to := stepTo(wf.Stages[j+1])
-		to.Skips = slices.Clone(skips)
-		p.Skip = append(p.Skip, to)
+	if p.Pass != nil && !p.Pass.Done {
+		for _, j := 0, indexOf(wf, p.Pass.Stage); wf.Stages[j].SkipWhen != ""; {
+			next := wf.Ways(j)
+			if len(next) != 1 {
+				break
+			}
+			skips = append(skips, wf.Stages[j].ID)
+			to, k := wayTo(wf, next[0])
+			to.Skips = slices.Clone(skips)
+			p.Skip = append(p.Skip, to)
+			j = k
+		}
 	}
 	if back, _, ok := wf.Stage(st.OnChanges); ok {
 		back := stepTo(back)
@@ -150,14 +187,15 @@ func place(wf *workgroups.Workflow, item workitems.Item) *Place {
 
 // Advance finishes the caller's stage of an item: pass sends it to the next
 // stage's holder, or marks it done after the last; changes sends it back, with
-// the note saying what to fix, or to the lead past the workflow's rounds. A
-// pass with to goes to that later stage instead, over stages that may be
-// skipped, with the note saying why. A pass gives output, the fields the
-// stage owes; changes needs none.
+// the note saying what to fix, or to the lead past the workflow's rounds. At a
+// stage that goes on to several ways, a pass names one with to. A pass with to
+// may instead go to a later stage over stages that may be skipped, with the
+// note saying why. A pass gives output, the fields the stage owes; changes
+// needs none.
 func (s *Service) Advance(ctx context.Context, c policy.Caller, itemID, result, note, to string, output map[string]any) (workitems.Item, error) {
 	note = strings.TrimSpace(note)
 	if utf8.RuneCountInString(note) > maxNote || (result != ResultPass && result != ResultChanges) ||
-		(result == ResultChanges && note == "") || (to != "" && (result != ResultPass || note == "")) {
+		(result == ResultChanges && note == "") || (to != "" && result != ResultPass) {
 		return workitems.Item{}, ErrInvalid
 	}
 	item, _, err := s.items.Read(ctx, c, itemID)
@@ -186,13 +224,21 @@ func (s *Service) Advance(ctx context.Context, c policy.Caller, itemID, result, 
 		return workitems.Item{}, &OutputError{Fields: problems}
 	}
 	m := move{from: p.Stage.ID, result: result, note: note, rounds: item.Rounds, output: clean, outputs: p.Stage.Outputs}
+	way := slices.IndexFunc(p.Ways, func(st Step) bool { return st.Stage == to })
 	switch {
-	case to != "" && (p.Pass.Done || to != p.Pass.Stage):
+	case result == ResultPass && way >= 0:
+		m.step = p.Ways[way]
+	case to != "" && (p.Pass == nil || p.Pass.Done || to != p.Pass.Stage):
 		i := slices.IndexFunc(p.Skip, func(st Step) bool { return st.Stage == to })
 		if i < 0 {
 			return workitems.Item{}, ErrCantSkip
 		}
+		if note == "" {
+			return workitems.Item{}, ErrInvalid
+		}
 		m.step = p.Skip[i]
+	case result == ResultPass && p.Pass == nil:
+		return workitems.Item{}, ErrChooseWay
 	case result == ResultPass:
 		m.step = *p.Pass
 	case p.Changes == nil:
@@ -358,6 +404,9 @@ func (s *Service) moveItem(ctx context.Context, c policy.Caller, item workitems.
 		detail := map[string]any{"from_stage": m.from, "to_stage": m.step.Stage, "to": m.step.To, "round": m.rounds}
 		if len(m.step.Skips) > 0 {
 			detail["skipped"] = m.step.Skips
+		}
+		if m.step.When != "" {
+			detail["when"] = m.step.When
 		}
 		if m.reason != "" {
 			detail["reason"] = m.reason
