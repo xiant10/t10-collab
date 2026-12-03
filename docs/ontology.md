@@ -49,7 +49,7 @@ Each property a model tends to misread carries a `description`: `relation`, `sta
 The [item types](types.md) a tenant has are its tenant layer:
 
 - `work_item.type` takes their IDs, beside the built-in `collab.task`;
-- `work_item.state` takes their states;
+- `work_item.state` takes their states, and `value_info.state` has one entry per state of each type, with the type as `variant` and the type's own label for it, since two types may share a state's ID under different labels;
 - each type's fields are properties named for the type, with its dot as an underscore: `sales.presales`'s `when` is `sales_presales__when`. A string field with options is an enum, a number a decimal, and the rest text, integer or boolean. Each carries `variant`, its type's ID, under `work_item`'s `variant_by` `type`, and its title as its `description`. They're on items of that type only;
 - `work_item.move`'s `move` takes their transitions' IDs.
 
@@ -63,8 +63,8 @@ Collab's rule is that an assistant acting for a person reads and drafts, and onl
 | --- | --- | --- | --- |
 | `work_item.create` | (creates) | undoable, 24 h, idempotent | A task the person owns, which nobody else sees until they share or send it. Undo deletes it, and answers `undo_conflict` once someone else owns it, follows it, was sent it or commented on it, or it's on a work group |
 | `work_item.edit` | `work_item` | propose | Title, description, priority, due date (`due`, or `clear_deadline`) |
-| `work_item.set_status` | `work_item` | propose | `todo`, `doing`, `done` or `cancelled`, for a plain task. Only its creator or an owner cancels |
-| `work_item.move` | `work_item` | propose | A step its type allows from its state, for a typed item; the item's actions say whether one is open to the caller |
+| `work_item.set_status` | `work_item` | propose | `todo`, `doing`, `done` or `cancelled`, for a plain task (`when`: `type` in `collab.task`). Only its creator or an owner cancels |
+| `work_item.move` | `work_item` | propose | A step its type allows from its state, for a typed item (`when`: `type` not in `collab.task`). The item's entry names the steps open to the caller as `open.move`, and any other step is refused with `not_allowed` and those as `allowed`; with none open it's `wrong_state` |
 | `work_item.comment` | `work_item` | propose | A comment everyone on the task is told of |
 | `work_item.link` | `work_item` | propose | An https link to where its work is |
 | `work_item.send` | `work_item` | propose | Send it to a colleague: assigned down the person's reporting line, an offer to accept otherwise |

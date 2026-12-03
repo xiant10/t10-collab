@@ -10,10 +10,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { ApiError } from "../../../web/api.ts";
-import { allowedActions, formatValue, OntologyClient, paramsOf, propertiesOf, splitRef, workbenchModules } from "../../../web/ontology.ts";
+import { allowedActions, formatValue, OntologyClient, openValues, paramChoices, paramsOf, propertiesOf, splitRef, workbenchModules } from "../../../web/ontology.ts";
 
 type Exchange = { module: string; method: string; path: string; body?: string; status: number; response: unknown };
-type Case = { name: string; op: string; token: string; args: Record<string, any>; result?: unknown; error?: { status: number; code: string } };
+type Case = { name: string; op: string; token: string; args: Record<string, any>; result?: unknown; error?: { status: number; code: string; details?: Record<string, unknown> } };
 const fixture = JSON.parse(readFileSync(new URL("fixture.json", import.meta.url), "utf8")) as {
 	modules: { id: string; down?: boolean }[];
 	exchanges: Exchange[];
@@ -86,7 +86,18 @@ test("the TypeScript client gives the Go client's results", async () => {
 	for (const tc of fixture.cases) {
 		if (tc.token !== "person") continue;
 		if (tc.error) {
-			await assert.rejects(run(c, tc.op, tc.args), (e: unknown) => e instanceof ApiError && e.status === tc.error!.status && e.code === tc.error!.code, tc.name);
+			await assert.rejects(
+				run(c, tc.op, tc.args),
+				(e: unknown) => {
+					if (!(e instanceof ApiError) || e.status !== tc.error!.status || e.code !== tc.error!.code) return false;
+					// The same details as the Go client's: errors with what would fit, the current revision, needs and allowed.
+					const details: Record<string, unknown> = {};
+					for (const key of ["errors", "revision", "needs", "allowed", "allowed_capped"]) if ((e as any)[key] !== undefined) details[key] = (e as any)[key];
+					assert.deepEqual(details, tc.error!.details ?? {}, tc.name);
+					return true;
+				},
+				tc.name,
+			);
 			continue;
 		}
 		assert.deepEqual(JSON.parse(JSON.stringify(await run(c, tc.op, tc.args))), tc.result, tc.name);
@@ -102,6 +113,11 @@ test("the helpers the components draw with", () => {
 	assert.ok(allowedActions(deal).includes("record.add"));
 	assert.ok(!allowedActions(deal).includes("deal.set_discount"));
 	assert.equal(formatValue({ type: "money_fen" }, 12000000, "en"), "CN¥120,000.00");
+	// A form offers the stage that is open on the deal, labelled from value_info.
+	assert.deepEqual(openValues(deal, "deal.set_stage", "to"), ["商机"]);
+	assert.deepEqual(paramChoices(describe, "deal.set_stage", "to", deal, "en"), [{ value: "商机", label: "Opportunity" }]);
+	assert.deepEqual(paramChoices(describe, "deal.set_stage", "to", deal, "zh"), [{ value: "商机", label: "商机" }]);
+	assert.deepEqual(paramChoices(describe, "record.add", "kind", deal, "en"), [{ value: "拜访", label: "拜访" }]);
 	assert.deepEqual(splitRef("sales:deal:deal_0001"), { module: "sales", type: "deal", id: "deal_0001" });
 	assert.equal(splitRef("not-a-ref"), undefined);
 	// In a browser, calls go through Workbench's proxy, with no token in the page.

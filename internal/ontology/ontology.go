@@ -26,7 +26,7 @@ import (
 )
 
 // Version is the core's version, raised whenever the core changes.
-const Version = 3
+const Version = 4
 
 // schema holds the drafts and undo entries, beside collab's own tables: the
 // db package migrates them.
@@ -91,6 +91,7 @@ func (o *Ontology) tenant(ctx context.Context, c policy.Caller) (onto.Tenant, er
 		return onto.Tenant{}, err
 	}
 	var typeIDs, states, moves []string
+	var stateInfo []onto.ValueInfo
 	props := map[string]onto.Property{}
 	for _, t := range all {
 		if t.ID != types.Task {
@@ -100,6 +101,9 @@ func (o *Ontology) tenant(ctx context.Context, c policy.Caller) (onto.Tenant, er
 			if !slices.Contains(states, s) {
 				states = append(states, s)
 			}
+			// Each type's states are its own, with its own label: two types
+			// may share a state's ID and name it differently.
+			stateInfo = append(stateInfo, onto.ValueInfo{Value: s, Variant: t.ID, Label: t.States[s].Label})
 		}
 		for _, tr := range t.Transitions {
 			if !slices.Contains(moves, tr.ID) {
@@ -126,7 +130,11 @@ func (o *Ontology) tenant(ctx context.Context, c policy.Caller) (onto.Tenant, er
 	if len(states) > 0 {
 		values["state"] = states
 	}
-	out := onto.Tenant{Revision: revision, ObjectTypes: map[string]onto.TenantType{"work_item": {Values: values, Properties: props}}}
+	layer := onto.TenantType{Values: values, Properties: props}
+	if len(stateInfo) > 0 {
+		layer.ValueInfo = map[string][]onto.ValueInfo{"state": stateInfo}
+	}
+	out := onto.Tenant{Revision: revision, ObjectTypes: map[string]onto.TenantType{"work_item": layer}}
 	if len(moves) > 0 {
 		out.ActionTypes = map[string]onto.TenantAction{"work_item.move": {Values: map[string][]string{"move": moves}}}
 	}

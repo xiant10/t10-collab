@@ -638,8 +638,10 @@ func failureCode(result map[string]any) string {
 		return "error"
 	}
 	text, _ := content[0]["text"].(string)
-	code, _, ok := strings.Cut(text, ":")
-	if !ok || !telemetry.SpanValue(code) {
+	// The first line is "code: message" or the bare code; details follow it.
+	first, _, _ := strings.Cut(text, "\n")
+	code, _, _ := strings.Cut(first, ":")
+	if code == "" || !telemetry.SpanValue(code) {
 		return "error"
 	}
 	return code

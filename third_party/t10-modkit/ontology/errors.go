@@ -3,6 +3,7 @@ package ontology
 import (
 	"errors"
 	"net/http"
+	"slices"
 )
 
 // Error is a refusal with the status and stable code the contract gives it. A
@@ -14,6 +15,63 @@ type Error struct {
 	Message string
 	// Errors are the parameter errors of invalid_params.
 	Errors []FieldError
+	// Revision is the object's current revision, on stale_revision.
+	Revision *int64
+	// Needs is what a declared When needs, on wrong_state.
+	Needs *Needs
+	// Allowed names what would fit, such as the known types, actions or
+	// properties for an unknown one, at most MaxAllowed of them.
+	Allowed       []string
+	AllowedCapped bool
+}
+
+// Needs is what an action's declared When needs of an object: its property,
+// the value it has (Is), and the values it needs (In) or can't have (NotIn).
+type Needs struct {
+	Property string   `json:"property"`
+	Is       any      `json:"is"`
+	In       []string `json:"in,omitempty"`
+	NotIn    []string `json:"not_in,omitempty"`
+}
+
+// MaxAllowed is the most entries an allowed list holds.
+const MaxAllowed = 50
+
+// capAllowed keeps the first MaxAllowed values, and says when there were more.
+func capAllowed(values []string) ([]string, bool) {
+	if len(values) > MaxAllowed {
+		return slices.Clone(values[:MaxAllowed]), true
+	}
+	return slices.Clone(values), false
+}
+
+// withAllowed is e with an allowed list, a copy so the shared errors stay as
+// they are.
+func withAllowed(e *Error, values []string) *Error {
+	out := *e
+	out.Allowed, out.AllowedCapped = capAllowed(nonNil(values))
+	return &out
+}
+
+// details are what an error body carries beside error and message.
+func (e *Error) details() map[string]any {
+	out := map[string]any{}
+	if len(e.Errors) > 0 {
+		out["errors"] = e.Errors
+	}
+	if e.Revision != nil {
+		out["revision"] = *e.Revision
+	}
+	if e.Needs != nil {
+		out["needs"] = e.Needs
+	}
+	if e.Allowed != nil {
+		out["allowed"] = e.Allowed
+		if e.AllowedCapped {
+			out["allowed_capped"] = true
+		}
+	}
+	return out
 }
 
 func (e *Error) Error() string {
@@ -35,6 +93,17 @@ func (e *Error) Is(target error) bool {
 type FieldError struct {
 	Param string `json:"param"`
 	Code  string `json:"code"`
+	// Expected is the parameter's type and format, on wrong_type.
+	Expected string `json:"expected,omitempty"`
+	// Allowed are the values (on not_allowed) or parameter names (on unknown)
+	// that would fit, at most MaxAllowed of them, with AllowedCapped when
+	// there are more.
+	Allowed       []string `json:"allowed,omitempty"`
+	AllowedCapped bool     `json:"allowed_capped,omitempty"`
+	// Revision is the object's current revision, on stale_revision.
+	Revision *int64 `json:"revision,omitempty"`
+	// Needs is what a declared When needs, on wrong_state.
+	Needs *Needs `json:"needs,omitempty"`
 }
 
 // Fail builds an error with a status and code.
@@ -59,12 +128,15 @@ var (
 	errUnavailable        = Fail(http.StatusInternalServerError, "unavailable", "")
 )
 
-// reasonStatus is the status a refusal reason answers with on apply.
-func reasonError(reason string) *Error {
-	if reason == "forbidden" || reason == "" {
+// reasonError is a whole-action field error as apply answers it: forbidden
+// 403, any other reason 409, with its revision and needs.
+func reasonError(f FieldError) *Error {
+	if f.Code == "forbidden" || f.Code == "" {
 		return ErrForbidden
 	}
-	return Fail(http.StatusConflict, reason, "")
+	e := Fail(http.StatusConflict, f.Code, "")
+	e.Revision, e.Needs = f.Revision, f.Needs
+	return e
 }
 
 func asError(err error) *Error {

@@ -36,7 +36,9 @@ var breaks = []string{"scope", "paging", "hidden", "unknown-type", "resolve", "d
 	"replay", "undo-owner", "undo-list", "undo-conflict", "tier", "undoable", "tenant-action", "label", "events", "interface",
 	"tools-tenant", "agent-never", "agent-mask", "agent-filter", "agent-grant", "agent-data", "agent-structured",
 	"agent-applies", "agent-apply", "agent-apply-never", "done-list", "done-owner", "done-delegated",
-	"total", "agent-links", "agent-lean", "withdraw-owner"}
+	"total", "agent-links", "agent-lean", "withdraw-owner",
+	"expected", "allowed-values", "unknown-param", "stale-revision", "open", "when", "when-check", "value-info", "unknown-names",
+	"tool-details", "tool-leak"}
 
 type order struct {
 	ID, Building, State, Summary string
@@ -54,7 +56,7 @@ func main() {
 	is := func(name string) bool { return *broken == name }
 
 	m := ledgermod.New(time.Now)
-	m.SetPack("t1", ledgermod.Pack{Version: 3, Stages: []string{"线索", "商机", "在跟"}, Roles: []string{"决策人"}, Kinds: []string{"拜访", "情报收集"},
+	m.SetPack("t1", ledgermod.Pack{Version: 3, Stages: []string{"线索", "商机", "在跟"}, StageLabels: map[string]string{"线索": "Lead", "商机": "Opportunity", "在跟": "Following up"}, Roles: []string{"决策人"}, Kinds: []string{"拜访", "情报收集"},
 		Fields: []ledgermod.Field{{Key: "F", Name: "Family", NameZh: "家庭", Sensitive: true}}})
 	rep := ledgermod.Rep("t1", "rep1")
 	account := m.AddAccount(rep, "Example Works")
@@ -221,6 +223,50 @@ func breaking(rule string, next http.Handler) http.Handler {
 			}
 		}
 		path := r.URL.Path
+		// The refusal-details rules drop or change what a refusal or an object's
+		// actions say.
+		if v != nil {
+			switch rule {
+			case "expected", "allowed-values", "unknown-param", "stale-revision":
+				edit(func() {
+					if rule == "stale-revision" && v["error"] == "stale_revision" {
+						delete(v, "revision")
+					}
+					errs, _ := v["errors"].([]any)
+					for _, e := range errs {
+						e := e.(map[string]any)
+						switch {
+						case rule == "expected":
+							delete(e, "expected")
+						case rule == "allowed-values" && e["code"] == "not_allowed", rule == "unknown-param" && e["code"] == "unknown":
+							delete(e, "allowed")
+						case rule == "stale-revision":
+							delete(e, "revision")
+						}
+					}
+				})
+			case "unknown-names":
+				if v["error"] == "unknown_type" || v["error"] == "unknown_action" || v["error"] == "invalid_request" {
+					edit(func() { delete(v, "allowed") })
+				}
+			case "open", "when":
+				if strings.HasPrefix(path, "/v1/objects/") {
+					edit(func() {
+						walk(v, func(m map[string]any) {
+							if open, ok := m["open"].(map[string]any); ok && rule == "open" {
+								// It lists values that aren't open.
+								for k := range open {
+									open[k] = []any{"conformance-not-open"}
+								}
+							}
+							if rule == "when" {
+								delete(m, "needs")
+							}
+						})
+					})
+				}
+			}
+		}
 		switch {
 		case rule == "unknown-type" && v["error"] == "unknown_type":
 			status, body = 200, []byte(`{"objects":[]}`)
@@ -262,6 +308,12 @@ func breaking(rule string, next http.Handler) http.Handler {
 					delete(actions["record.add"].(map[string]any)["params"].(map[string]any)["kind"].(map[string]any), "label")
 				case "interface":
 					v["object_types"].(map[string]any)["work_order"].(map[string]any)["properties"].(map[string]any)["deadline"] = map[string]any{"type": "date"}
+				case "when-check":
+					// A when on a sensitive property.
+					actions["stakeholder.brief"].(map[string]any)["when"] = map[string]any{"property": "phone", "in": []any{"x"}}
+				case "value-info":
+					deal := v["tenant"].(map[string]any)["object_types"].(map[string]any)["deal"].(map[string]any)
+					deal["value_info"].(map[string]any)["stage"].([]any)[0].(map[string]any)["value"] = "conformance-nothing"
 				}
 			})
 		}
@@ -403,6 +455,18 @@ func tools(reg *ontology.Registry[ledgermod.Caller], rule string) http.Handler {
 		default:
 			result = t.Run(ctx, c, "conformance", msg.Params.Arguments)
 		}
+		if isError(result) && (rule == "tool-details" || rule == "tool-leak") {
+			part := result["content"].([]map[string]any)[0]
+			text := part["text"].(string)
+			if rule == "tool-details" {
+				// Only the first line.
+				text, _, _ = strings.Cut(text, "\n")
+			} else {
+				// It names a never-tier action and a sensitive property.
+				text = strings.Replace(text, `"allowed":[`, `"allowed":["deal.set_discount","phone",`, 1)
+			}
+			part["text"] = text
+		}
 		if rule == "agent-structured" && !isError(result) {
 			// Beside the record, which a client then doesn't show.
 			result["structuredContent"] = map[string]any{"module": "sales"}
@@ -416,6 +480,21 @@ func tools(reg *ontology.Registry[ledgermod.Caller], rule string) http.Handler {
 		}
 		reply(w, 200, map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": result})
 	})
+}
+
+// walk calls f on every object in v.
+func walk(v any, f func(map[string]any)) {
+	switch x := v.(type) {
+	case map[string]any:
+		f(x)
+		for _, item := range x {
+			walk(item, f)
+		}
+	case []any:
+		for _, item := range x {
+			walk(item, f)
+		}
+	}
 }
 
 func isError(result map[string]any) bool {

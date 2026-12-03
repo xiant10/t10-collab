@@ -62,12 +62,12 @@ func (r *Registry[C]) Tools() []Tool[C] {
 	tools := []Tool[C]{
 		{
 			Tool: docsmcp.Tool{Name: p + "_describe", Action: read, InputSchema: schema(nil, map[string]any{}),
-				Description: "Describe what this module holds for the user's company: its object types and what each is for, their properties with what each means (sensitive ones marked, and always masked for you), links, and the actions you may propose or take, with this company's own values such as stages and kinds. A property with a variant is only on objects whose variant_by property has that value. tool_prefix names the tools that read this module's references. Call it before searching a type or proposing an action for the first time."},
+				Description: "Describe what this module holds for the user's company: its object types and what each is for, their properties with what each means (sensitive ones marked, and always masked for you), links, and the actions you may propose or take, with this company's own values such as stages and kinds. A property with a variant is only on objects whose variant_by property has that value, and value_info says which variant each value belongs to. An action's when names the state it needs. tool_prefix names the tools that read this module's references. Call it before searching a type or proposing an action for the first time."},
 			Run: r.toolDescribe,
 		},
 		{
 			Tool: docsmcp.Tool{Name: p + "_search", Action: read,
-				Description: "Search one object type, with the user's rights: only what they may see comes back, and sensitive values are masked. filter is one condition {property, op, value} or {and: [conditions]}; op is eq, in, lt, gt or contains (for text). q finds free text in the type's text_search properties. You can't filter or sort on a sensitive property. total counts every match, not just this page; titles name the objects a result's references point at. Each result lists only the actions the user may take on it now. Page with next_cursor.",
+				Description: "Search one object type, with the user's rights: only what they may see comes back, and sensitive values are masked. filter is one condition {property, op, value} or {and: [conditions]}; op is eq, in, lt, gt or contains (for text). q finds free text in the type's text_search properties. You can't filter or sort on a sensitive property. total counts every match, not just this page; titles name the objects a result's references point at. Each result lists only the actions the user may take on it now, with open naming the values a parameter can take on it now. Page with next_cursor. A refused call's error lists what would fit, such as allowed names or values.",
 				InputSchema: schema([]string{"type"}, map[string]any{
 					"type":   text("An object type from " + p + "_describe."),
 					"filter": map[string]any{"type": "object", "description": "One condition, or {and: [conditions]}."},
@@ -81,7 +81,7 @@ func (r *Registry[C]) Tools() []Tool[C] {
 		},
 		{
 			Tool: docsmcp.Tool{Name: p + "_get", Action: read,
-				Description: "Read one object with the user's rights: its properties, titles naming what its references point at, each link with its total and first objects (what it's connected to), and the actions on it with whether each is allowed now. Sensitive values are masked. sources names a derived property, such as a score, to get the records its value came from, which you can cite.",
+				Description: "Read one object with the user's rights: its properties, titles naming what its references point at, each link with its total and first objects (what it's connected to), and the actions on it with whether each is allowed now: open names the values a parameter can take on it now, and needs says what a refused one needs. Sensitive values are masked. sources names a derived property, such as a score, to get the records its value came from, which you can cite.",
 				InputSchema: schema([]string{"ref"}, map[string]any{"ref": text(refText), "sources": text("A derived property whose sources you want.")})},
 			Run: r.toolGet,
 		},
@@ -98,7 +98,7 @@ func (r *Registry[C]) Tools() []Tool[C] {
 		},
 		{
 			Tool: docsmcp.Tool{Name: p + "_propose", Action: propose,
-				Description: "Draft an action for the user to confirm. Nothing changes until they do, so never say it's done: say it's drafted and waiting for them. action is one from " + p + "_describe; object is the reference it acts on, left out for one that creates; params as the action declares them. Money, consent and access actions can't be drafted.",
+				Description: "Draft an action for the user to confirm. Nothing changes until they do, so never say it's done: say it's drafted and waiting for them. action is one from " + p + "_describe; object is the reference it acts on, left out for one that creates; params as the action declares them, picking a value from the object's open when it lists one. If it's refused, correct it from the error's allowed, expected or needs. Money, consent and access actions can't be drafted.",
 				InputSchema: schema([]string{"action"}, map[string]any{
 					"action": text("An action from " + p + "_describe."),
 					"object": text(refText),
@@ -166,22 +166,26 @@ func sortedKeys[V any](m map[string]V) []string {
 func (r *Registry[C]) toolResult(out any) map[string]any {
 	encoded, err := json.Marshal(out)
 	if err != nil {
-		return toolFailure(errUnavailable)
+		return r.toolFailure(errUnavailable)
 	}
 	return map[string]any{
 		"content": []map[string]any{{"type": "text", "text": "<module_record module=\"" + r.opts.Module + "\">\n" + string(encoded) + "\n</module_record>"}},
 	}
 }
 
-func toolFailure(err error) map[string]any {
+// toolFailure answers a refusal: its first line is "code: message", and its
+// details (errors, revision, needs, allowed) follow as JSON inside
+// <module_record>, because tenants wrote some of the values in them.
+// json.Marshal escapes <, so a value can't close the tag.
+func (r *Registry[C]) toolFailure(err error) map[string]any {
 	e := asError(err)
 	text := e.Code
 	if e.Message != "" {
 		text += ": " + e.Message
 	}
-	if len(e.Errors) > 0 {
-		encoded, _ := json.Marshal(e.Errors)
-		text += " " + string(encoded)
+	if details := e.details(); len(details) > 0 {
+		encoded, _ := json.Marshal(details)
+		text += "\n<module_record module=\"" + r.opts.Module + "\">\n" + string(encoded) + "\n</module_record>"
 	}
 	return map[string]any{"isError": true, "content": []map[string]any{{"type": "text", "text": text}}}
 }
@@ -213,11 +217,11 @@ func asAgent(ctx context.Context) context.Context { return context.WithValue(ctx
 
 func (r *Registry[C]) toolDescribe(ctx context.Context, c C, _ string, args json.RawMessage) map[string]any {
 	if err := decodeArgs(args, &struct{}{}); err != nil {
-		return toolFailure(err)
+		return r.toolFailure(err)
 	}
 	d, err := r.Describe(asAgent(ctx), c)
 	if err != nil {
-		return toolFailure(err)
+		return r.toolFailure(err)
 	}
 	// Only what an agent may propose or act on is described, each saying
 	// whether this agent may apply it now.
@@ -246,10 +250,10 @@ func (r *Registry[C]) toolSearch(ctx context.Context, c C, _ string, args json.R
 		Cursor string          `json:"cursor"`
 	}
 	if err := decodeArgs(args, &a); err != nil {
-		return toolFailure(err)
+		return r.toolFailure(err)
 	}
 	if err := required(map[string]string{"type": a.Type}); err != nil {
-		return toolFailure(err)
+		return r.toolFailure(err)
 	}
 	body := map[string]any{"cursor": a.Cursor}
 	if len(a.Filter) > 0 {
@@ -267,7 +271,7 @@ func (r *Registry[C]) toolSearch(ctx context.Context, c C, _ string, args json.R
 	raw, _ := json.Marshal(body)
 	out, err := r.Search(asAgent(ctx), c, a.Type, raw)
 	if err != nil {
-		return toolFailure(err)
+		return r.toolFailure(err)
 	}
 	return r.toolResult(out)
 }
@@ -278,19 +282,19 @@ func (r *Registry[C]) toolGet(ctx context.Context, c C, _ string, args json.RawM
 		Sources string `json:"sources"`
 	}
 	if err := decodeArgs(args, &a); err != nil {
-		return toolFailure(err)
+		return r.toolFailure(err)
 	}
 	if err := required(map[string]string{"ref": a.Ref}); err != nil {
-		return toolFailure(err)
+		return r.toolFailure(err)
 	}
 	module, objectType, id, ok := SplitRef(a.Ref)
 	if !ok || module != r.opts.Module {
-		return toolFailure(ErrNotFound)
+		return r.toolFailure(ErrNotFound)
 	}
 	ctx = asAgent(ctx)
 	out, err := r.GetObject(ctx, c, objectType, id, a.Sources)
 	if err != nil {
-		return toolFailure(err)
+		return r.toolFailure(err)
 	}
 	out.Links = r.linkSummaries(ctx, c, objectType, id)
 	return r.toolResult(out)
@@ -304,18 +308,18 @@ func (r *Registry[C]) toolLinks(ctx context.Context, c C, _ string, args json.Ra
 		Cursor string `json:"cursor"`
 	}
 	if err := decodeArgs(args, &a); err != nil {
-		return toolFailure(err)
+		return r.toolFailure(err)
 	}
 	if err := required(map[string]string{"ref": a.Ref, "link": a.Link}); err != nil {
-		return toolFailure(err)
+		return r.toolFailure(err)
 	}
 	module, objectType, id, ok := SplitRef(a.Ref)
 	if !ok || module != r.opts.Module {
-		return toolFailure(ErrNotFound)
+		return r.toolFailure(ErrNotFound)
 	}
 	out, err := r.Follow(asAgent(ctx), c, objectType, id, a.Link, a.Limit, a.Cursor)
 	if err != nil {
-		return toolFailure(err)
+		return r.toolFailure(err)
 	}
 	return r.toolResult(out)
 }
@@ -336,16 +340,16 @@ type activityItem struct {
 
 func (r *Registry[C]) toolActivity(ctx context.Context, c C, _ string, args json.RawMessage) map[string]any {
 	if err := decodeArgs(args, &struct{}{}); err != nil {
-		return toolFailure(err)
+		return r.toolFailure(err)
 	}
 	ctx = asAgent(ctx)
 	drafts, err := r.Proposals(ctx, c)
 	if err != nil {
-		return toolFailure(err)
+		return r.toolFailure(err)
 	}
 	done, err := r.Done(ctx, c)
 	if err != nil {
-		return toolFailure(err)
+		return r.toolFailure(err)
 	}
 	var refs []string
 	for _, p := range drafts {
@@ -356,7 +360,7 @@ func (r *Registry[C]) toolActivity(ctx context.Context, c C, _ string, args json
 	}
 	d, err := r.Describe(ctx, c)
 	if err != nil {
-		return toolFailure(err)
+		return r.toolFailure(err)
 	}
 	var own []string
 	for _, ref := range refs {
@@ -387,25 +391,25 @@ func (r *Registry[C]) toolWithdraw(ctx context.Context, c C, agent string, args 
 		ProposalID string `json:"proposal_id"`
 	}
 	if err := decodeArgs(args, &a); err != nil {
-		return toolFailure(err)
+		return r.toolFailure(err)
 	}
 	if (a.UndoID == "") == (a.ProposalID == "") {
-		return toolFailure(Fail(http.StatusBadRequest, "invalid_arguments", "give exactly one of undo_id and proposal_id"))
+		return r.toolFailure(Fail(http.StatusBadRequest, "invalid_arguments", "give exactly one of undo_id and proposal_id"))
 	}
 	ctx = asAgent(ctx)
 	if a.ProposalID != "" {
 		if err := r.Dismiss(ctx, c, a.ProposalID); err != nil {
-			return toolFailure(err)
+			return r.toolFailure(err)
 		}
 		return r.toolResult(map[string]any{"proposal": a.ProposalID, "status": "dismissed"})
 	}
 	// Undoing changes data, as acting does, so it needs <prefix>:act.
 	if !agentAllows(ctx, r.opts.Prefix+":act") {
-		return toolFailure(ErrForbidden)
+		return r.toolFailure(ErrForbidden)
 	}
 	out, err := r.UndoForAgent(ctx, c, a.UndoID, agent)
 	if err != nil {
-		return toolFailure(err)
+		return r.toolFailure(err)
 	}
 	return r.toolResult(map[string]any{"undone": a.UndoID, "object": out.Object})
 }
@@ -417,17 +421,17 @@ func (r *Registry[C]) toolPropose(ctx context.Context, c C, agent string, args j
 		Params json.RawMessage `json:"params"`
 	}
 	if err := decodeArgs(args, &a); err != nil {
-		return toolFailure(err)
+		return r.toolFailure(err)
 	}
 	if err := required(map[string]string{"action": a.Action}); err != nil {
-		return toolFailure(err)
+		return r.toolFailure(err)
 	}
 	p, errs, err := r.Propose(asAgent(ctx), c, agent, a.Action, ActionRequest{Object: a.Object, Params: a.Params})
 	if err != nil {
-		return toolFailure(err)
+		return r.toolFailure(err)
 	}
 	if len(errs) > 0 {
-		return toolFailure(refusal(errs))
+		return r.toolFailure(refusal(errs))
 	}
 	return r.toolResult(map[string]any{"proposal": p.ID, "ref": r.ref("proposal", p.ID), "expires_at": p.ExpiresAt})
 }
@@ -441,25 +445,25 @@ func (r *Registry[C]) toolAct(ctx context.Context, c C, agent string, args json.
 		RequestID string          `json:"request_id"`
 	}
 	if err := decodeArgs(args, &a); err != nil {
-		return toolFailure(err)
+		return r.toolFailure(err)
 	}
 	if err := required(map[string]string{"action": a.Action, "request_id": a.RequestID}); err != nil {
-		return toolFailure(err)
+		return r.toolFailure(err)
 	}
 	action, ok := r.actions[a.Action]
 	if !ok {
-		return toolFailure(Fail(http.StatusNotFound, "unknown_action", "the descriptor declares no action "+a.Action))
+		return r.toolFailure(r.unknownAction(asAgent(ctx), a.Action))
 	}
 	if action.info.Agent == Never || (action.info.Agent == Propose && !r.agentApplies(ctx, Propose)) {
-		return toolFailure(ErrNotAllowedForAgent)
+		return r.toolFailure(ErrNotAllowedForAgent)
 	}
 	if len(a.RequestID) < 8 || len(a.RequestID) > 100 {
-		return toolFailure(Fail(http.StatusBadRequest, "invalid_arguments", "request_id is 8 to 100 characters"))
+		return r.toolFailure(Fail(http.StatusBadRequest, "invalid_arguments", "request_id is 8 to 100 characters"))
 	}
 	out, err := r.Apply(asAgent(ctx), c, a.Action, ActionRequest{Object: a.Object, Revision: a.Revision, Params: a.Params},
 		Input{Via: "agent", Agent: agent, IdempotencyKey: a.RequestID, AutoApply: action.info.Agent == Propose})
 	if err != nil {
-		return toolFailure(err)
+		return r.toolFailure(err)
 	}
 	return r.toolResult(out)
 }

@@ -46,8 +46,34 @@ type fixtureCase struct {
 }
 
 type caseError struct {
-	Status int    `json:"status"`
-	Code   string `json:"code"`
+	Status  int            `json:"status"`
+	Code    string         `json:"code"`
+	Details map[string]any `json:"details,omitempty"`
+}
+
+// details are what an error carries beside its status and code, as the
+// TypeScript client's error has them.
+func details(e *client.Error) map[string]any {
+	out := map[string]any{}
+	if len(e.Errors) > 0 {
+		out["errors"] = e.Errors
+	}
+	if e.Revision != nil {
+		out["revision"] = *e.Revision
+	}
+	if e.Needs != nil {
+		out["needs"] = e.Needs
+	}
+	if e.Allowed != nil {
+		out["allowed"] = e.Allowed
+	}
+	if e.AllowedCapped {
+		out["allowed_capped"] = true
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return normal(out).(map[string]any)
 }
 
 type fixture struct {
@@ -200,6 +226,8 @@ func TestRecordedAnswers(t *testing.T) {
 			var e *client.Error
 			if !errors.As(err, &e) || e.Status != tc.Error.Status || e.Code != tc.Error.Code {
 				t.Errorf("%s: want error %d %s, got %v", tc.Name, tc.Error.Status, tc.Error.Code, err)
+			} else if got := details(e); !reflect.DeepEqual(normal(got), normal(tc.Error.Details)) {
+				t.Errorf("%s: details %v, want %v", tc.Name, got, tc.Error.Details)
 			}
 			continue
 		}
@@ -237,12 +265,25 @@ func TestClientSpec(t *testing.T) {
 		t.Fatalf("resolve: %+v", resolved)
 	}
 	for name, want := range map[string]caseError{
-		"a stale revision": {409, "stale_revision"}, "a service's own token": {0, "person_token_required"},
-		"a delegated token": {0, "person_token_required"}, "a hidden deal": {404, "not_found"},
+		"a stale revision": {Status: 409, Code: "stale_revision"}, "a service's own token": {Code: "person_token_required"},
+		"a delegated token": {Code: "person_token_required"}, "a hidden deal": {Status: 404, Code: "not_found"},
+		"invalid params": {Status: 400, Code: "invalid_params"},
 	} {
-		if e := byName[name].Error; e == nil || *e != want {
+		if e := byName[name].Error; e == nil || e.Status != want.Status || e.Code != want.Code {
 			t.Errorf("%s: %+v", name, e)
 		}
+	}
+	// The details pass through: the current revision, and what would fit.
+	if byName["a stale revision"].Error.Details["revision"] != float64(1) {
+		t.Errorf("stale revision details: %v", byName["a stale revision"].Error.Details)
+	}
+	if !strings.Contains(string(mustJSON(byName["invalid params"].Error.Details)), `"allowed":["拜访"]`) {
+		t.Errorf("invalid params details: %v", byName["invalid params"].Error.Details)
+	}
+	var deal any
+	_ = json.Unmarshal(byName["get a deal"].Result, &deal)
+	if !strings.Contains(string(mustJSON(deal)), `"open":{"to":["商机"]}`) {
+		t.Errorf("get a deal has no open stage: %s", byName["get a deal"].Result)
 	}
 	if client.PersonToken(tokens["service"]) || client.PersonToken(tokens["delegated"]) || !client.PersonToken(tokens["person"]) || client.PersonToken("opaque") {
 		t.Fatal("PersonToken")
@@ -254,7 +295,7 @@ func TestClientSpec(t *testing.T) {
 func record(t *testing.T) {
 	now := time.Date(2026, 11, 26, 8, 0, 0, 0, time.UTC)
 	m := ledgermod.New(func() time.Time { return now })
-	m.SetPack("t1", ledgermod.Pack{Version: 3, Stages: []string{"线索", "商机", "在跟"}, Roles: []string{"决策人"}, Kinds: []string{"拜访"},
+	m.SetPack("t1", ledgermod.Pack{Version: 3, Stages: []string{"线索", "商机", "在跟"}, StageLabels: map[string]string{"线索": "Lead", "商机": "Opportunity", "在跟": "Following up"}, Roles: []string{"决策人"}, Kinds: []string{"拜访"},
 		Fields: []ledgermod.Field{{Key: "F", Name: "Family", NameZh: "家庭", Sensitive: true}}})
 	rep := ledgermod.Rep("t1", "rep1")
 	account := m.AddAccount(rep, "Example Works")
@@ -311,7 +352,7 @@ func record(t *testing.T) {
 		tc := fixtureCase{Name: name, Op: op, Token: token, Args: raw}
 		var e *client.Error
 		if errors.As(err, &e) {
-			tc.Error = &caseError{Status: e.Status, Code: e.Code}
+			tc.Error = &caseError{Status: e.Status, Code: e.Code, Details: details(e)}
 		} else if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		} else {
@@ -330,6 +371,8 @@ func record(t *testing.T) {
 	add("resolve a mixed list", "resolve", "person", map[string]any{"refs": []string{dealRef, "sales:deal:" + other, "collab:work_item:b", "crm:deal:c"}})
 	add("validate", "validate", "person", map[string]any{"module": "sales", "action": "ticket.send", "request": map[string]any{"object": dealRef, "params": map[string]any{}}})
 	add("a stale revision", "apply", "person", map[string]any{"module": "sales", "action": "ticket.send", "request": map[string]any{"object": dealRef, "revision": 99, "params": map[string]any{"title": "x"}}})
+	add("invalid params", "apply", "person", map[string]any{"module": "sales", "action": "record.add", "key": "fixture-0000",
+		"request": map[string]any{"object": dealRef, "revision": 1, "params": map[string]any{"kind": "闲聊", "summary": "x", "titel": "y"}}})
 	applied := add("apply", "apply", "person", map[string]any{"module": "sales", "action": "record.add", "key": "fixture-0001",
 		"request": map[string]any{"object": dealRef, "revision": 1, "params": map[string]any{"kind": "拜访", "summary": "met the plant manager"}}})
 	add("sources", "get", "person", map[string]any{"ref": dealRef, "sources": "score"})
@@ -361,3 +404,5 @@ func record(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func mustJSON(v any) []byte { raw, _ := json.Marshal(v); return raw }

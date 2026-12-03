@@ -142,6 +142,7 @@ export function checkDescriptor(d: unknown): string[] {
 			continue;
 		}
 		const props = obj(obj(types[String(a.on)]).properties);
+		if (a.when !== undefined) checkWhen(name, a, props, err);
 		for (const [param, rawParam] of Object.entries(obj(a.params))) {
 			const p = obj(rawParam);
 			if (obj(props[param]).derived === true) err(`${name}: param ${param} would set the derived ${a.on}.${param}`);
@@ -157,6 +158,20 @@ export function checkDescriptor(d: unknown): string[] {
 	}
 	errors.push(...checkTenant(d));
 	return errors;
+}
+
+/** An action's when: on a core enum property of its type with no sensitivity, with one non-empty list of its core values. */
+function checkWhen(name: string, a: Obj, props: Obj, err: (msg: string) => void): void {
+	const w = obj(a.when);
+	if (a.on === undefined) return err(`${name}.when: an action that creates an object declares no when`);
+	const p = obj(props[String(w.property)]);
+	if (!(String(w.property) in props) || p.type !== "enum") return err(`${name}.when: ${w.property} isn't one of ${a.on}'s core enum properties`);
+	if (p.sensitivity !== undefined) err(`${name}.when: ${a.on}.${w.property} is sensitive`);
+	const inList = (w.in as string[] | undefined) ?? [];
+	const notIn = (w.not_in as string[] | undefined) ?? [];
+	if ((inList.length > 0) === (notIn.length > 0)) err(`${name}.when: gives exactly one of in and not_in, with at least one value`);
+	const values = (p.values as string[] | undefined) ?? [];
+	for (const v of [...inList, ...notIn]) if (!values.includes(v)) err(`${name}.when: ${v} isn't one of ${a.on}.${w.property}'s values`);
 }
 
 /** The tenant layer only adds: values to enums, and properties under new names. */
@@ -189,6 +204,24 @@ function checkTenant(d: Obj): string[] {
 			if (obj(rawProp).variant !== undefined && t.variant_by === undefined) err(`${name}.${prop}: names a variant, but ${name} has no variant_by`);
 		}
 		addValues(name, obj(layer.values), coreProps, obj(layer.properties));
+		const layerValues = obj(layer.values);
+		const enumValues = (prop: string, p: Obj) => [...((p.values as string[] | undefined) ?? []), ...((layerValues[prop] as string[] | undefined) ?? [])];
+		for (const [prop, rawEntries] of Object.entries(obj(layer.value_info))) {
+			const p = obj(coreProps[prop] ?? obj(layer.properties)[prop]);
+			if (p.type !== "enum") {
+				err(`${name}.value_info.${prop}: isn't one of its enum properties`);
+				continue;
+			}
+			const values = enumValues(prop, p);
+			const variants = t.variant_by === undefined ? [] : enumValues(String(t.variant_by), obj(coreProps[String(t.variant_by)]));
+			for (const rawEntry of rawEntries as Json[]) {
+				const e = obj(rawEntry);
+				if (!values.includes(String(e.value))) err(`${name}.value_info.${prop}: ${e.value} isn't one of its values`);
+				if (e.variant === undefined) continue;
+				if (t.variant_by === undefined) err(`${name}.value_info.${prop}: names a variant, but ${name} has no variant_by`);
+				else if (!variants.includes(String(e.variant))) err(`${name}.value_info.${prop}: variant ${e.variant} isn't one of ${name}.${t.variant_by}'s values`);
+			}
+		}
 		for (const [link, rawLinkLayer] of Object.entries(obj(layer.links))) {
 			const linkLayer = obj(rawLinkLayer);
 			const coreLink = obj(obj(t.links)[link]);

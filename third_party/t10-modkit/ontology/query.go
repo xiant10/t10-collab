@@ -111,7 +111,7 @@ func DecodeSearch(raw []byte, props map[string]Property, defaultSort Sort, agent
 	if body.Sort != nil {
 		p, ok := props[body.Sort.Property]
 		if !ok {
-			return Query{}, invalid("sort: %q isn't a property", body.Sort.Property)
+			return Query{}, withAllowed(invalid("sort: %q isn't a property", body.Sort.Property), propertyNames(props, agent))
 		}
 		if agent && p.Sensitivity != "" {
 			return Query{}, Fail(http.StatusBadRequest, ErrFilterNotAllowed.Code, "an agent can't sort on a sensitive property")
@@ -180,7 +180,7 @@ func decodeFilter(raw json.RawMessage, props map[string]Property, agent bool, de
 	}
 	p, ok := props[node.Property]
 	if !ok {
-		return Filter{}, invalid("filter: %q isn't a property", node.Property)
+		return Filter{}, withAllowed(invalid("filter: %q isn't a property", node.Property), propertyNames(props, agent))
 	}
 	if agent && p.Sensitivity != "" {
 		return Filter{}, Fail(http.StatusBadRequest, ErrFilterNotAllowed.Code, "an agent can't filter on a sensitive property")
@@ -195,9 +195,9 @@ func decodeFilter(raw json.RawMessage, props map[string]Property, agent bool, de
 		}
 		values := make([]any, len(items))
 		for i, item := range items {
-			v, code := decodeValue(item, Param{Type: p.Type, Values: p.Values})
+			v, code := decodeValue(item, Param{Type: p.Type, Values: p.Values, To: p.To})
 			if code != "" {
-				return Filter{}, invalid("%s: %s", where, code)
+				return Filter{}, filterValueError(where, code, p)
 			}
 			values[i] = v
 		}
@@ -213,11 +213,74 @@ func decodeFilter(raw json.RawMessage, props map[string]Property, agent bool, de
 	default:
 		return Filter{}, invalid("%s: op is eq, in, lt, gt or contains", where)
 	}
-	v, code := decodeValue(node.Value, Param{Type: p.Type, Values: p.Values})
+	v, code := decodeValue(node.Value, Param{Type: p.Type, Values: p.Values, To: p.To})
 	if code != "" {
-		return Filter{}, invalid("%s: %s", where, code)
+		return Filter{}, filterValueError(where, code, p)
 	}
 	return Filter{Property: node.Property, Op: node.Op, Value: v}, nil
+}
+
+// filterValueError is a filter value that doesn't fit its property, with what
+// would: the property's type, or its values.
+func filterValueError(where, code string, p Property) *Error {
+	e := invalid("%s: %s", where, code)
+	e.Errors = []FieldError{fieldError(where, code, Param{Type: p.Type, Values: p.Values, To: p.To})}
+	return e
+}
+
+// propertyNames are a type's property names, sorted, leaving out sensitive
+// ones for an agent.
+func propertyNames(props map[string]Property, agent bool) []string {
+	out := []string{}
+	for _, name := range sortedKeys(props) {
+		if !agent || props[name].Sensitivity == "" {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// fieldError is a parameter's error with what would fit: expected for
+// wrong_type, the declared values for not_allowed.
+func fieldError(param, code string, p Param) FieldError {
+	f := FieldError{Param: param, Code: code}
+	switch code {
+	case "wrong_type":
+		f.Expected = expected(p)
+	case "not_allowed":
+		f.Allowed, f.AllowedCapped = capAllowed(nonNil(p.Values))
+	}
+	return f
+}
+
+// expected names a type and the format its JSON value takes.
+func expected(p Param) string {
+	switch p.Type {
+	case String:
+		return "string: a string of at most 1000 bytes"
+	case Text:
+		return "text: a string of at most 100000 bytes"
+	case Integer:
+		return "integer: a JSON integer"
+	case MoneyFen:
+		return "money_fen: a JSON integer number of fen"
+	case Decimal:
+		return `decimal: a string such as "12.50"`
+	case Boolean:
+		return "boolean: true or false"
+	case Date:
+		return `date: a string YYYY-MM-DD, such as "2026-11-26"`
+	case Timestamp:
+		return `timestamp: an RFC 3339 string, such as "2026-11-26T08:00:00Z"`
+	case Enum:
+		return "enum: a string, one of its values"
+	case Ref:
+		if p.To == "" || p.To == AnyType {
+			return `ref: a reference <module>:<type>:<id>, such as "sales:deal:deal_1"`
+		}
+		return fmt.Sprintf(`ref: a reference to a %s, such as "%s:<id>"`, p.To, p.To)
+	}
+	return string(p.Type)
 }
 
 var (
@@ -358,14 +421,16 @@ func decodeParams(raw json.RawMessage, params map[string]Param) (map[string]any,
 	in := map[string]json.RawMessage{}
 	if len(bytes.TrimSpace(raw)) > 0 && string(raw) != "null" {
 		if json.Unmarshal(raw, &in) != nil {
-			return nil, []FieldError{{Param: "params", Code: "wrong_type"}}
+			return nil, []FieldError{{Param: "params", Code: "wrong_type", Expected: "an object of the action's parameters"}}
 		}
 	}
 	out := map[string]any{}
 	var errs []FieldError
 	for name := range in {
 		if _, ok := params[name]; !ok {
-			errs = append(errs, FieldError{Param: name, Code: "unknown"})
+			f := FieldError{Param: name, Code: "unknown"}
+			f.Allowed, f.AllowedCapped = capAllowed(sortedKeys(params))
+			errs = append(errs, f)
 		}
 	}
 	for name, p := range params {
@@ -378,7 +443,7 @@ func decodeParams(raw json.RawMessage, params map[string]Param) (map[string]any,
 		}
 		value, code := decodeValue(v, p)
 		if code != "" {
-			errs = append(errs, FieldError{Param: name, Code: code})
+			errs = append(errs, fieldError(name, code, p))
 			continue
 		}
 		if s, ok := value.(string); ok && p.Required && s == "" {

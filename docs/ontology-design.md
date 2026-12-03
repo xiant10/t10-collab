@@ -54,7 +54,7 @@ The hand-written `work_get` added pending offers, who's working and the latest m
 - `pending_offers` (integer);
 - `working` (integer).
 
-`relation` is filterable, so the views `owned`, `collaborating`, `claimable` and `reports` are searches (`relation eq owner`, …). The generated `work_get` then answers everything the old one did, and the old one can go. `moves` (a typed item's transitions the caller may take) is the actions list itself: `work_item.move` is available only with the moves the caller has, and its reason names them.
+`relation` is filterable, so the views `owned`, `collaborating`, `claimable` and `reports` are searches (`relation eq owner`, …). The generated `work_get` then answers everything the old one did, and the old one can go. `moves` (a typed item's transitions the caller may take) is the actions list itself: `work_item.move`'s `Open` answers them from the type the row already holds, so its entry lists them as `open.move`, the library refuses any other step with those as `allowed`, and with none open the move is `wrong_state`.
 
 ### 3. Item types are the tenant layer
 
@@ -74,12 +74,12 @@ The core declares `work_item.type` and `work_item.state` as enums without values
 | `work_item.create` | `Service.Create` with the item's `client_ref` as the idempotency key | `undoable`, 24 h | The person's own task: an assistant may make it, and the person can take it back. Undo soft-deletes it; `undo_conflict` once someone else is on it, it's on a work group, or it was sent |
 | `work_item.edit` | `Service.Update` (title, description, due, priority) | `propose` | Others on the item see the change |
 | `work_item.set_status` | `Service.Update` (status) for an untyped item | `propose` | Same |
-| `work_item.move` | `Service.Transition` for a typed item | `propose` | `move` is an enum with no core values, checked against the item's moves on apply, as ledgermod's stage is |
+| `work_item.move` | `Service.Transition` for a typed item | `propose` | `move` is an enum with no core values, held to the item's open moves by the library before apply, as ledgermod's stage is |
 | `work_item.comment` | the comment service | `propose` | Everyone on the item is told at once, so it can't be undone |
 | `work_item.link` | `Service.AddLink` | `propose` | Others see it |
 | `work_item.send` | `offers.Service.Send` | `propose` | A hand-off the person confirms and the recipient accepts. It isn't access control, so it's not `restricted`; it replaces the suggestion |
 
-Accept, decline, claim, delete, cancel and work group administration stay with people's routes and teammates' tools. They aren't actions, so no assistant can draft them. Each action's revision is the item's `version`, and its `Available` asks the policy the route asks. The library refuses a stale revision before any action runs; `edit`, `set_status` and `move` also hand the version to the service, which compares it under the item's lock. A comment, link or send doesn't conflict with a concurrent edit, so for those the library's check is enough.
+Accept, decline, claim, delete, cancel and work group administration stay with people's routes and teammates' tools. They aren't actions, so no assistant can draft them. Each action's revision is the item's `version`, and its `Available` asks the policy the route asks. Which kind of item an action is for is declared instead: `set_status` has `when: {type in [collab.task]}` and `move` `when: {type not_in [collab.task]}`, so describe shows it and a refusal carries `needs` (add-ontology-refusal-details, core version 4). The library refuses a stale revision before any action runs; `edit`, `set_status` and `move` also hand the version to the service, which compares it under the item's lock. A comment, link or send doesn't conflict with a concurrent edit, so for those the library's check is enough.
 
 ### 5. Assistants and teammates get different tools
 
