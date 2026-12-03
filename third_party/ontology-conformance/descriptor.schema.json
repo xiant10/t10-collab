@@ -115,12 +115,36 @@
         "idempotent": { "type": "boolean" },
         "undo": { "type": "boolean" },
         "undo_window": { "type": "integer", "minimum": 1 },
-        "agent": { "enum": ["never", "propose", "undoable"] }
+        "agent": { "enum": ["never", "propose", "undoable"] },
+        "when": { "$ref": "#/$defs/when" }
       },
       "allOf": [
         { "if": { "properties": { "undo": { "const": true } } }, "then": { "required": ["undo_window"] }, "else": { "not": { "required": ["undo_window"] } } },
         { "if": { "properties": { "agent": { "const": "undoable" } } }, "then": { "properties": { "undo": { "const": true }, "idempotent": { "const": true } } } }
       ]
+    },
+    "when": {
+      "description": "The state an action needs of its object: one core enum property, and the values it needs (in) or can't have (not_in). descriptor.ts holds the rest.",
+      "type": "object",
+      "required": ["property"],
+      "additionalProperties": false,
+      "properties": {
+        "property": { "$ref": "#/$defs/propertyKey" },
+        "in": { "$ref": "#/$defs/values" },
+        "not_in": { "$ref": "#/$defs/values" }
+      }
+    },
+    "valueInfo": {
+      "description": "One enum value in one variant (none for every variant), with its labels there.",
+      "type": "object",
+      "required": ["value"],
+      "additionalProperties": false,
+      "properties": {
+        "value": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "variant": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "label": { "$ref": "#/$defs/label" },
+        "label_zh": { "$ref": "#/$defs/label" }
+      }
     },
     "tenantValues": { "type": "object", "propertyNames": { "$ref": "#/$defs/propertyKey" }, "additionalProperties": { "$ref": "#/$defs/values" } },
     "tenantProperties": { "type": "object", "propertyNames": { "$ref": "#/$defs/propertyKey" }, "additionalProperties": { "$ref": "#/$defs/property" } },
@@ -138,6 +162,11 @@
             "additionalProperties": false,
             "properties": {
               "values": { "$ref": "#/$defs/tenantValues" },
+              "value_info": {
+                "type": "object",
+                "propertyNames": { "$ref": "#/$defs/propertyKey" },
+                "additionalProperties": { "type": "array", "items": { "$ref": "#/$defs/valueInfo" } }
+              },
               "properties": { "$ref": "#/$defs/tenantProperties" },
               "links": {
                 "type": "object",

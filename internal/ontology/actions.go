@@ -98,15 +98,9 @@ func (o *Ontology) declareActions() {
 		Description: "Move a plain task to todo, doing, done or cancelled. An item of a module's type moves by its own steps instead: work_item.move.",
 		Params:      map[string]onto.Param{"to": {Type: onto.Enum, Name: "To", NameZh: "改为", Values: statuses, Required: true}},
 		Permission:  policy.ActionWrite, Agent: onto.Propose,
-		Available: func(_ context.Context, _ policy.Caller, r item) string {
-			if reason := open(r, r.Relation.CanEdit()); reason != "" {
-				return reason
-			}
-			if r.State != "" {
-				return "wrong_state"
-			}
-			return ""
-		},
+		// For plain tasks only: a module's item moves by its own steps.
+		When:      &onto.When{Property: "type", In: []string{types.Task}},
+		Available: func(_ context.Context, _ policy.Caller, r item) string { return open(r, r.Relation.CanEdit()) },
 		Validate: func(_ context.Context, _ policy.Caller, r item, in onto.Input) []onto.FieldError {
 			to := str(in, "to")
 			switch {
@@ -125,29 +119,30 @@ func (o *Ontology) declareActions() {
 
 	onto.AddAction(o.reg, onto.ActionType[policy.Caller, item]{
 		Name: "work_item.move", On: "work_item", Label: "Move", LabelZh: "推进",
-		Description: "Take one of the steps a module's item type allows from the item's state, such as answering a help request. The company's steps are move's values in work_describe; the item's actions say whether a move is open to the user now.",
+		Description: "Take one of the steps a module's item type allows from the item's state, such as answering a help request. The item's actions name the steps open to the user now, as open.move.",
 		Params: map[string]onto.Param{
 			"move": {Type: onto.Enum, Name: "Step", NameZh: "步骤", Required: true, Label: true,
-				Description: "One of the steps the item's type allows; whether it's open now is in the item's actions."},
+				Description: "One of the steps open on the item now, from open.move in its actions."},
 			"note": {Type: onto.Text, Name: "Note", NameZh: "备注"},
 		},
 		Permission: policy.ActionWrite, Agent: onto.Propose,
+		// For a module's items only: a plain task's status is set instead.
+		When: &onto.When{Property: "type", NotIn: []string{types.Task}},
 		Available: func(_ context.Context, _ policy.Caller, r item) string {
 			if r.Manager {
 				return "forbidden"
 			}
-			if r.State == "" || len(workitems.Moves(r.t, r.Item, r.Relation)) == 0 {
-				return "wrong_state"
-			}
 			return ""
 		},
-		Validate: func(_ context.Context, _ policy.Caller, r item, in onto.Input) []onto.FieldError {
+		// The steps its type allows from its state that the caller's relation
+		// may take, from the type the row already holds. The library lists them
+		// and refuses any other, and none open leaves the move not allowed.
+		Open: func(_ context.Context, _ policy.Caller, r item) map[string][]string {
+			steps := []string{}
 			for _, m := range workitems.Moves(r.t, r.Item, r.Relation) {
-				if m.ID == str(in, "move") {
-					return nil
-				}
+				steps = append(steps, m.ID)
 			}
-			return []onto.FieldError{{Param: "move", Code: "not_allowed"}}
+			return map[string][]string{"move": steps}
 		},
 		Apply: func(ctx context.Context, c policy.Caller, r item, in onto.Input) (onto.Result, error) {
 			_, err := o.d.Items.Transition(ctx, as(c, in), r.ID, workitems.TransitionRequest{Transition: str(in, "move"), Note: str(in, "note"), Version: int(in.Revision)})

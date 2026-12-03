@@ -191,10 +191,22 @@ type ActionType[C, R any] struct {
 	UndoWindow time.Duration
 	Agent      Tier
 
+	// When, optional, is the state the action needs of the object: a core enum
+	// property of On with no sensitivity, and the values it needs (In) or can't
+	// have (NotIn). The library checks it on the caller's view of the object,
+	// after the permission and before Available, refusing with wrong_state and
+	// the Needs. A condition that isn't one enum property stays in Available.
+	When *When
 	// Available answers "" when the caller may take the action on r now, or a
-	// stable reason code, such as wrong_state, when not. The permission is
-	// checked before it.
+	// stable reason code, such as wrong_state, when not. The permission and
+	// When are checked before it.
 	Available func(ctx context.Context, c C, r R) string
+	// Open, optional, answers for enum parameters the values this caller may
+	// take on r now. The library lists them on the object's action entry as
+	// open, refuses any other value with not_allowed before Validate, and lists
+	// the action not allowed when a required parameter has none open. It runs
+	// once per listed action per object, so it uses only what r already holds.
+	Open func(ctx context.Context, c C, r R) map[string][]string
 	// Validate adds the module's own parameter checks to the typed ones.
 	Validate func(ctx context.Context, c C, r R, in Input) []FieldError
 	// Apply runs the module's command: permission, scope and revision checked
@@ -222,6 +234,7 @@ type objectEntry[C any] struct {
 type actionEntry[C any] struct {
 	info      ActionTypeInfo
 	available func(context.Context, C, any) string
+	open      func(context.Context, C, any) map[string][]string
 	validate  func(context.Context, C, any, Input) []FieldError
 	apply     func(context.Context, C, any, Input) (Result, error)
 	revert    func(context.Context, C, Undoing) (Result, error)
@@ -317,7 +330,7 @@ func AddAction[C, R any](reg *Registry[C], a ActionType[C, R]) {
 	}
 	e := &actionEntry[C]{
 		info: ActionTypeInfo{Label: a.Label, LabelZh: a.LabelZh, Description: a.Description, On: a.On, Params: nonNilMap(a.Params),
-			Permission: a.Permission, Idempotent: a.Idempotent, Undo: a.Undo, UndoWindow: int(a.UndoWindow / time.Second), Agent: a.Agent},
+			Permission: a.Permission, Idempotent: a.Idempotent, Undo: a.Undo, UndoWindow: int(a.UndoWindow / time.Second), Agent: a.Agent, When: a.When},
 		window: a.UndoWindow,
 		apply: func(ctx context.Context, c C, rec any, in Input) (Result, error) {
 			typed, _ := rec.(R)
@@ -327,6 +340,12 @@ func AddAction[C, R any](reg *Registry[C], a ActionType[C, R]) {
 	}
 	if a.Available != nil {
 		e.available = func(ctx context.Context, c C, rec any) string { typed, _ := rec.(R); return a.Available(ctx, c, typed) }
+	}
+	if a.Open != nil {
+		e.open = func(ctx context.Context, c C, rec any) map[string][]string {
+			typed, _ := rec.(R)
+			return a.Open(ctx, c, typed)
+		}
 	}
 	if a.Validate != nil {
 		e.validate = func(ctx context.Context, c C, rec any, in Input) []FieldError {

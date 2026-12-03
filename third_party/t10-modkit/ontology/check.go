@@ -116,6 +116,9 @@ func CheckCore(d Descriptor) error {
 				fail("%s: param %s would set the derived %s.%s", name, param, a.On, param)
 			}
 		}
+		if a.When != nil {
+			checkWhen(fail, name, a, target)
+		}
 		switch a.Agent {
 		case Never, Propose:
 		case Undoable:
@@ -146,6 +149,32 @@ func CheckCore(d Descriptor) error {
 		}
 	}
 	return joined(errs)
+}
+
+// checkWhen holds an action's When to a core enum property of its type with no
+// sensitivity, and to one non-empty list of that property's core values.
+func checkWhen(fail func(string, ...any), name string, a ActionTypeInfo, target ObjectTypeInfo) {
+	w := a.When
+	if a.On == "" {
+		fail("%s.when: an action that creates an object declares no when", name)
+		return
+	}
+	p, ok := target.Properties[w.Property]
+	switch {
+	case !ok || p.Type != Enum:
+		fail("%s.when: %q isn't one of %s's core enum properties", name, w.Property, a.On)
+		return
+	case p.Sensitivity != "":
+		fail("%s.when: %s.%s is sensitive", name, a.On, w.Property)
+	}
+	if (len(w.In) > 0) == (len(w.NotIn) > 0) {
+		fail("%s.when: gives exactly one of in and not_in, with at least one value", name)
+	}
+	for _, v := range append(slices.Clone(w.In), w.NotIn...) {
+		if !slices.Contains(p.Values, v) {
+			fail("%s.when: %q isn't one of %s.%s's values", name, v, a.On, w.Property)
+		}
+	}
 }
 
 func checkProperty(fail func(string, ...any), where, name string, p Property, declared func(string) bool) {
@@ -218,6 +247,30 @@ func CheckTenant(core Descriptor, t Tenant) error {
 			}
 		}
 		addValues(name, layer.Values, ot.Properties, layer.Properties)
+		for prop, entries := range layer.ValueInfo {
+			p, ok := ot.Properties[prop]
+			if !ok {
+				p, ok = layer.Properties[prop]
+			}
+			if !ok || p.Type != Enum {
+				fail("%s.value_info.%s: isn't one of its enum properties", name, prop)
+				continue
+			}
+			values := appendNew(p.Values, layer.Values[prop])
+			variants := appendNew(ot.Properties[ot.VariantBy].Values, layer.Values[ot.VariantBy])
+			for _, e := range entries {
+				if !slices.Contains(values, e.Value) {
+					fail("%s.value_info.%s: %q isn't one of its values", name, prop, e.Value)
+				}
+				switch {
+				case e.Variant == "":
+				case ot.VariantBy == "":
+					fail("%s.value_info.%s: names a variant, but %s has no variant_by", name, prop, name)
+				case !slices.Contains(variants, e.Variant):
+					fail("%s.value_info.%s: variant %q isn't one of %s.%s's values", name, prop, e.Variant, name, ot.VariantBy)
+				}
+			}
+		}
 		for link, ll := range layer.Links {
 			cl, ok := ot.Links[link]
 			if !ok {

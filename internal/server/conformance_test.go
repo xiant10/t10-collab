@@ -34,6 +34,9 @@ func TestOntologyConformance(t *testing.T) {
 	h.want("bob", "PUT", "/v1/work-items/"+bobs+"/collaborators/ada", nil, http.StatusNoContent)
 	done := item("ada", "Done")
 	h.want("ada", "PATCH", "/v1/work-items/"+done, map[string]any{"version": 1, "status": "done"}, http.StatusOK)
+	// A typed item, whose move lists its open steps.
+	h.types()
+	h.ask("ada")
 
 	config := map[string]any{
 		"tokens":      map[string]string{"in_scope": acme + "/ada", "out_of_scope": acme + "/bob", "agent": "agent-assistant", "agent_read_only": "agent-read", "agent_apply": "agent-apply"},

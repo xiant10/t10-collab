@@ -127,9 +127,29 @@ type ActionTypeInfo struct {
 	// UndoWindow is in seconds.
 	UndoWindow int  `json:"undo_window,omitempty"`
 	Agent      Tier `json:"agent"`
+	// When is the state the action needs of the object: a core enum property
+	// of On, and the values it needs or can't have.
+	When *When `json:"when,omitempty"`
 	// AgentApplies is set only in <prefix>_describe's answer: whether the
 	// calling agent may apply the action now through <prefix>_act.
 	AgentApplies *bool `json:"agent_applies,omitempty"`
+}
+
+// When is an action's declared condition on one core enum property of the
+// type it acts on: its value is one of In, or none of NotIn. Exactly one of
+// them is given.
+type When struct {
+	Property string   `json:"property"`
+	In       []string `json:"in,omitempty"`
+	NotIn    []string `json:"not_in,omitempty"`
+}
+
+// holds reports whether a value fits the condition.
+func (w When) holds(value string) bool {
+	if len(w.In) > 0 {
+		return slices.Contains(w.In, value)
+	}
+	return !slices.Contains(w.NotIn, value)
 }
 
 // Event is an event kind the module posts, and the object type it concerns.
@@ -161,9 +181,45 @@ type Tenant struct {
 
 // TenantType adds enum values and properties to a core object type and its links.
 type TenantType struct {
-	Values     map[string][]string   `json:"values,omitempty"`
-	Properties map[string]Property   `json:"properties,omitempty"`
-	Links      map[string]TenantLink `json:"links,omitempty"`
+	Values map[string][]string `json:"values,omitempty"`
+	// ValueInfo says, for an enum property, which variant each value belongs
+	// to and how it is labelled there: one entry per value and variant. A
+	// value with entries belongs only to the variants they name.
+	ValueInfo  map[string][]ValueInfo `json:"value_info,omitempty"`
+	Properties map[string]Property    `json:"properties,omitempty"`
+	Links      map[string]TenantLink  `json:"links,omitempty"`
+}
+
+// ValueInfo is one enum value in one variant, with its labels there.
+type ValueInfo struct {
+	Value   string `json:"value"`
+	Variant string `json:"variant,omitempty"`
+	Label   string `json:"label,omitempty"`
+	LabelZh string `json:"label_zh,omitempty"`
+}
+
+// VariantValues are the values among values that belong to an object of
+// variant, by its type's value_info for property: those with no entry, and
+// those with one naming the variant.
+func (d Descriptor) VariantValues(objectType, property, variant string, values []string) []string {
+	info := d.Tenant.ObjectTypes[objectType].ValueInfo[property]
+	if len(info) == 0 {
+		return values
+	}
+	out := []string{}
+	for _, v := range values {
+		named, in := false, false
+		for _, e := range info {
+			if e.Value == v {
+				named = true
+				in = in || e.Variant == "" || e.Variant == variant
+			}
+		}
+		if !named || in {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 // TenantLink adds enum values and properties to a core link.

@@ -334,11 +334,129 @@ export async function runSuite(base: string, config: Config, log: (line: string)
 		}
 	});
 
+	// Refusals say what would fit, and objects name what is open.
+	const paramsOf = (action: string): Record<string, Json> => {
+		const out: Record<string, Json> = {};
+		for (const [name, p] of Object.entries(descriptor?.action_types?.[action]?.params ?? {}) as [string, Json][]) {
+			const added: string[] = descriptor?.tenant?.action_types?.[action]?.values?.[name] ?? [];
+			out[name] = { ...p, values: [...new Set([...(p.values ?? []), ...added])] };
+		}
+		return out;
+	};
+	const objectsOf = async (type: string, limit = 20): Promise<Json[]> => {
+		const found = await call("POST", `/v1/objects/${encodeURIComponent(type)}/search`, person, { limit });
+		return found.status === 200 ? found.body.objects : [];
+	};
+	const validate = (action: string, object: string | undefined, params: Record<string, Json>, revision?: number) =>
+		call("POST", `/v1/actions/${encodeURIComponent(action)}/validate`, person, { ...(object ? { object } : {}), ...(revision ? { revision } : {}), params });
+	// The same JSON, whatever the order of its keys.
+	const same = (a: Json, b: Json): boolean => {
+		const sort = (v: Json): Json => (Array.isArray(v) ? v.map(sort) : v !== null && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sort(v[k])])) : v);
+		return JSON.stringify(sort(a)) === JSON.stringify(sort(b));
+	};
+	const errorOn = (answer: Answer, param: string): Json => (answer.body?.errors ?? []).find((e: Json) => e.param === param);
+	// An action allowed on an object in_scope sees, with an enum parameter that has values.
+	const enumCase = async (): Promise<{ action: string; object: string; param: string; values: string[] } | undefined> => {
+		for (const [action, a] of Object.entries(descriptor?.action_types ?? {}) as [string, Json][]) {
+			if (!a.on) continue;
+			const param = Object.entries(paramsOf(action)).find(([, p]: [string, Json]) => p.type === "enum" && p.values.length > 0)?.[0];
+			if (!param) continue;
+			for (const o of await objectsOf(a.on)) {
+				const entry = o.actions.find((s: Json) => s.action === action);
+				if (entry?.allowed) return { action, object: o.ref, param, values: entry.open?.[param] ?? paramsOf(action)[param].values };
+			}
+		}
+		return undefined;
+	};
+	await check("parameter errors say what would fit", async () => {
+		const c = await enumCase();
+		must(c, "no object in_scope sees has an allowed action with an enum parameter");
+		const { action, object, param, values } = c!;
+		const outside = await validate(action, object, { [param]: `conformance-${randomUUID()}`, conformance_unknown: 1 });
+		must(outside.status === 200 && outside.body?.valid === false, `validate answered ${outside.status} ${outside.text}`);
+		const notAllowed = errorOn(outside, param);
+		must(notAllowed?.code === "not_allowed", `the value outside ${param}'s values answered ${JSON.stringify(notAllowed)}`);
+		must(Array.isArray(notAllowed.allowed) && notAllowed.allowed.length > 0 && notAllowed.allowed.every((v: string) => values.includes(v)), `not_allowed on ${param} has allowed ${JSON.stringify(notAllowed.allowed)}, not among ${JSON.stringify(values)}`);
+		must(notAllowed.allowed.length <= 50 && (notAllowed.allowed.length === 50 || !notAllowed.allowed_capped), "allowed is capped at 50");
+		const unknown = errorOn(outside, "conformance_unknown");
+		const declared = Object.keys(paramsOf(action)).sort();
+		must(unknown?.code === "unknown" && JSON.stringify([...(unknown.allowed ?? [])].sort()) === JSON.stringify(declared), `an unknown parameter answered ${JSON.stringify(unknown)}, not unknown with ${declared}`);
+		const typed = await validate(action, object, { [param]: 5 });
+		const wrong = errorOn(typed, param);
+		must(wrong?.code === "wrong_type" && typeof wrong.expected === "string" && wrong.expected.startsWith("enum"), `a number for ${param} answered ${JSON.stringify(wrong)}`);
+	});
+	await check("stale_revision names the current revision", async () => {
+		const b = await body(config.apply);
+		const v = await validate(config.apply.action, b.object, b.params, (b.revision ?? 0) + 1000);
+		const stale = errorOn(v, "");
+		must(stale?.code === "stale_revision" && stale.revision === b.revision, `validate with an old revision answered ${v.text}`);
+		const a = await call("POST", `/v1/actions/${config.apply.action}/apply`, person, { ...b, revision: (b.revision ?? 0) + 1000 });
+		must(a.status === 409 && a.body?.error === "stale_revision" && a.body.revision === b.revision, `apply with an old revision answered ${a.status} ${a.text}`);
+	});
+	// The first object in_scope sees whose actions list open values; a module need not have any.
+	let openCase: { ref: string; action: string; param: string; open: string[] } | undefined;
+	for (const type of Object.keys(descriptor?.object_types ?? {})) {
+		for (const o of await objectsOf(type)) {
+			const entry = o.actions.find((s: Json) => s.open && Object.keys(s.open).length > 0);
+			if (!entry || openCase) continue;
+			const [param, open] = Object.entries(entry.open)[0] as [string, string[]];
+			openCase = { ref: o.ref, action: entry.action, param, open };
+			must(entry.allowed === true && Array.isArray(open), `${o.ref}'s ${entry.action} lists open on a refused action`);
+		}
+	}
+	await check(
+		"open values validate, and others are refused with the open ones",
+		async () => {
+			const { ref, action, param, open } = openCase!;
+			if (open.length > 0) {
+				const fits = await validate(action, ref, { [param]: open[0] });
+				must(!errorOn(fits, param), `${action} on ${ref} refuses ${param} ${open[0]}, which is open: ${fits.text}`);
+			}
+			const other = paramsOf(action)[param]?.values?.find((v: string) => !open.includes(v)) ?? `conformance-${randomUUID()}`;
+			const refused = errorOn(await validate(action, ref, { [param]: other }), param);
+			must(refused?.code === "not_allowed" && same(refused.allowed, open), `${action} on ${ref} answered ${JSON.stringify(refused)} for ${param} ${other}, not not_allowed with ${JSON.stringify(open)}`);
+		},
+		openCase ? undefined : "no object in_scope sees lists open values",
+	);
+	const declaresWhen = Object.entries(descriptor?.action_types ?? {}).filter(([, a]: [string, Json]) => a.when) as [string, Json][];
+	await check("a declared when matches the object's entry and its needs", async () => {
+		let refused = 0;
+		for (const [action, a] of declaresWhen) {
+			for (const o of await objectsOf(a.on)) {
+				const entry = o.actions.find((s: Json) => s.action === action);
+				const is = o.properties?.[a.when.property];
+				if (typeof is !== "string" || entry?.reason === "forbidden") continue;
+				const fits = a.when.in ? a.when.in.includes(is) : !a.when.not_in.includes(is);
+				if (fits) {
+					must(!entry.needs, `${o.ref}'s ${action} has needs, though ${a.when.property} ${is} fits its when`);
+					continue;
+				}
+				const needs = { property: a.when.property, is, ...(a.when.in ? { in: a.when.in } : { not_in: a.when.not_in }) };
+				must(!entry.allowed && entry.reason === "wrong_state" && same(entry.needs, needs), `${o.ref}'s ${action} is ${JSON.stringify(entry)}, not wrong_state with ${JSON.stringify(needs)}`);
+				const v = errorOn(await validate(action, o.ref, {}), "");
+				must(v?.code === "wrong_state" && same(v.needs, needs), `validating ${action} on ${o.ref} answered ${JSON.stringify(v)}`);
+				refused++;
+			}
+		}
+		must(refused > 0, "no object in_scope sees is refused by a declared when");
+	}, declaresWhen.length > 0 ? undefined : "the descriptor declares no when");
+	await check("unknown names list the known ones", async () => {
+		const t = await call("GET", "/v1/objects/conformance_nothing/x", person);
+		for (const type of Object.keys(descriptor.object_types).slice(0, 50)) must((t.body?.allowed ?? []).includes(type), `unknown_type's allowed leaves out ${type}: ${t.text}`);
+		const a = await call("POST", "/v1/actions/conformance.nothing/validate", person, {});
+		must(a.status === 404 && a.body?.error === "unknown_action", `an unknown action answered ${a.status} ${a.text}`);
+		for (const action of Object.keys(descriptor.action_types).slice(0, 50)) must((a.body?.allowed ?? []).includes(action), `unknown_action's allowed leaves out ${action}`);
+		const type = config.search.type;
+		const p = await call("POST", `/v1/objects/${type}/search`, person, { filter: { property: "conformance_nothing", op: "eq", value: 1 } });
+		const props = Object.keys({ ...(descriptor.object_types[type]?.properties ?? {}), ...(descriptor.tenant?.object_types?.[type]?.properties ?? {}) });
+		for (const prop of props.slice(0, 50)) must((p.body?.allowed ?? []).includes(prop), `an unknown property's allowed leaves out ${type}.${prop}: ${p.text}`);
+	});
+
 	// The generated tools, over MCP, as an agent calls them.
 	const mcpPath = config.mcp ?? "/mcp";
 	const prefix: string = manifest?.action_prefix ?? descriptor?.module;
 	let rpcID = 0;
-	type ToolAnswer = { status: number; error?: string; data?: Json; text: string; structured?: Json };
+	type ToolAnswer = { status: number; error?: string; data?: Json; text: string; structured?: Json; details?: Json };
 	const listTools = async (token?: string): Promise<Json[]> => {
 		const a = await call("POST", mcpPath, token, { jsonrpc: "2.0", id: ++rpcID, method: "tools/list" });
 		must(a.status === 200 && Array.isArray(a.body?.result?.tools), `tools/list answered ${a.status} ${a.text.slice(0, 200)}`);
@@ -350,7 +468,17 @@ export async function runSuite(base: string, config: Config, log: (line: string)
 		if (a.status !== 200) return { status: a.status, error: a.body?.error ?? String(a.status), text: a.text };
 		const result = a.body?.result;
 		const text: string = result?.content?.[0]?.text ?? "";
-		if (result?.isError) return { status: 200, error: text.split(/[:\s]/)[0], text };
+		if (result?.isError) {
+			// The first line is "code: message"; details follow inside <module_record>.
+			const d = text.match(/^[^\n]*\n<module_record module="([a-z][a-z0-9_]*)">\n([\s\S]*)\n<\/module_record>$/);
+			let details: Json;
+			try {
+				details = d ? JSON.parse(d[2]) : undefined;
+			} catch {
+				details = undefined;
+			}
+			return { status: 200, error: text.split(/[:\s]/)[0], text, details };
+		}
 		const structured = result?.structuredContent;
 		const m = text.match(/^<module_record module="([a-z][a-z0-9_]*)">\n([\s\S]*)\n<\/module_record>$/);
 		if (!m) return { status: 200, text, structured };
@@ -533,6 +661,26 @@ export async function runSuite(base: string, config: Config, log: (line: string)
 		config.tokens.agent_read_only ? undefined : "the config names no tokens.agent_read_only",
 	);
 
+	await check("tool errors keep their first line, with details as data an agent may see", async () => {
+		const unknown = await tool(`${prefix}_propose`, { action: "conformance.nothing", params: {} });
+		must(unknown.error === "unknown_action" && Array.isArray(unknown.details?.allowed), `an unknown action answered ${unknown.text.slice(0, 300)}`);
+		for (const name of unknown.details.allowed) {
+			const a = descriptor.action_types[name];
+			must(a && a.agent !== "never", `its allowed names ${name}, which an agent may not take`);
+		}
+		const c = await enumCase();
+		if (c) {
+			const refused = await tool(`${prefix}_propose`, { action: c.action, object: c.object, params: { [c.param]: `conformance-${randomUUID()}` } });
+			const e = (refused.details?.errors ?? []).find((x: Json) => x.param === c.param);
+			must(refused.error === "invalid_params" && e?.code === "not_allowed" && Array.isArray(e.allowed), `a value outside ${c.param} answered ${refused.text.slice(0, 300)}`);
+		}
+		for (const type of Object.keys(descriptor.object_types).filter((t) => sensitiveOf(t).length > 0)) {
+			const p = await tool(`${prefix}_search`, { type, filter: { property: "conformance_nothing", op: "eq", value: 1 } });
+			must(Array.isArray(p.details?.allowed), `an unknown property of ${type} answered ${p.text.slice(0, 300)}`);
+			for (const name of sensitiveOf(type)) must(!p.details.allowed.includes(name), `its allowed names ${type}.${name}, which is sensitive`);
+		}
+	});
+
 	// Auto-apply: a person can let their assistant apply propose actions, which the grant carries as <prefix>:apply.
 	const applier = config.tokens.agent_apply as string;
 	const noAutoApply = !autoApply() ? "the manifest doesn't list auto_apply" : !applier ? "the config names no tokens.agent_apply" : undefined;
@@ -676,6 +824,17 @@ const breaks: Record<string, string> = {
 	"agent-links": "get shows each link's total",
 	"agent-lean": "agent search lists only the actions allowed now",
 	"withdraw-owner": "withdraw undoes what an agent applied",
+	expected: "parameter errors say what would fit",
+	"allowed-values": "parameter errors say what would fit",
+	"unknown-param": "parameter errors say what would fit",
+	"stale-revision": "stale_revision names the current revision",
+	open: "open values validate",
+	when: "a declared when matches",
+	"when-check": "descriptor meets the schema",
+	"value-info": "descriptor meets the schema",
+	"unknown-names": "unknown names list the known ones",
+	"tool-details": "tool errors keep their first line",
+	"tool-leak": "tool errors keep their first line",
 };
 
 async function freePort(): Promise<number> {

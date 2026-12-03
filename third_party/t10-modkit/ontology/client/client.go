@@ -35,6 +35,14 @@ type Error struct {
 	Code    string
 	Message string
 	Errors  []ontology.FieldError
+	// Revision is the object's current revision, on stale_revision.
+	Revision *int64
+	// Needs is what a declared when needs, on wrong_state.
+	Needs *ontology.Needs
+	// Allowed are the known names for an unknown type, action, link or
+	// property, with AllowedCapped when there are more.
+	Allowed       []string
+	AllowedCapped bool
 }
 
 func (e *Error) Error() string {
@@ -134,15 +142,20 @@ func (c *Client) do(ctx context.Context, token string, m Module, method, path st
 	}
 	if res.StatusCode >= 300 {
 		var e struct {
-			Error   string                `json:"error"`
-			Message string                `json:"message"`
-			Errors  []ontology.FieldError `json:"errors"`
+			Error         string                `json:"error"`
+			Message       string                `json:"message"`
+			Errors        []ontology.FieldError `json:"errors"`
+			Revision      *int64                `json:"revision"`
+			Needs         *ontology.Needs       `json:"needs"`
+			Allowed       []string              `json:"allowed"`
+			AllowedCapped bool                  `json:"allowed_capped"`
 		}
 		_ = json.Unmarshal(raw, &e)
 		if e.Error == "" {
 			e.Error = "unavailable"
 		}
-		return &Error{Status: res.StatusCode, Code: e.Error, Message: e.Message, Errors: e.Errors}
+		return &Error{Status: res.StatusCode, Code: e.Error, Message: e.Message, Errors: e.Errors, Revision: e.Revision, Needs: e.Needs,
+			Allowed: e.Allowed, AllowedCapped: e.AllowedCapped}
 	}
 	if out == nil {
 		return nil

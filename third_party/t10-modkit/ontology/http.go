@@ -58,8 +58,9 @@ func Mount(mux *http.ServeMux, routes []Route) {
 // WriteError answers err as the contract's error body.
 func WriteError(w http.ResponseWriter, err error) {
 	e := asError(err)
-	if len(e.Errors) > 0 {
-		httpjson.Write(w, e.Status, map[string]any{"error": e.Code, "message": e.Message, "errors": e.Errors})
+	if details := e.details(); len(details) > 0 {
+		details["error"], details["message"] = e.Code, e.Message
+		httpjson.Write(w, e.Status, details)
 		return
 	}
 	httpjson.Error(w, e.Status, e.Code, e.Message)

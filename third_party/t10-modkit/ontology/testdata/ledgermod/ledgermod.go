@@ -37,8 +37,10 @@ type Field struct {
 
 // Pack is one tenant's configuration, versioned.
 type Pack struct {
-	Version     int64
-	Stages      []string
+	Version int64
+	Stages  []string
+	// StageLabels are the stages' English labels, by stage.
+	StageLabels map[string]string
 	Roles       []string
 	Kinds       []string
 	Fields      []Field
@@ -280,10 +282,20 @@ func (m *Module) tenant(_ context.Context, c Caller) (ontology.Tenant, error) {
 		}
 		fields[f.Key] = prop
 	}
+	var stageInfo []ontology.ValueInfo
+	for _, s := range p.Stages {
+		if label := p.StageLabels[s]; label != "" {
+			stageInfo = append(stageInfo, ontology.ValueInfo{Value: s, Label: label, LabelZh: s})
+		}
+	}
+	var valueInfo map[string][]ontology.ValueInfo
+	if len(stageInfo) > 0 {
+		valueInfo = map[string][]ontology.ValueInfo{"stage": stageInfo}
+	}
 	return ontology.Tenant{
 		Revision: p.Version,
 		ObjectTypes: map[string]ontology.TenantType{
-			"deal": {Values: map[string][]string{"stage": p.Stages},
+			"deal": {Values: map[string][]string{"stage": p.Stages}, ValueInfo: valueInfo,
 				Links: map[string]ontology.TenantLink{"stakeholders": {Values: map[string][]string{"role": p.Roles}}}},
 			"record":      {Values: map[string][]string{"kind": p.Kinds}},
 			"stakeholder": {Properties: fields},
@@ -869,7 +881,7 @@ func (m *Module) declareActions() {
 	})
 	ontology.AddAction(reg, ontology.ActionType[Caller, *Deal]{
 		Name: "deal.set_stage", Label: "Change stage", LabelZh: "推进阶段", On: "deal",
-		Description: "Move the deal to another of the company's stages, citing the record that justifies it. Writes a stage record; the stage is recomputed from it.",
+		Description: "Move the deal to the company's next stage, citing the record that justifies it. Writes a stage record; the stage is recomputed from it.",
 		Params: map[string]ontology.Param{
 			"to":      {Type: ontology.Enum, Required: true},
 			"because": {Type: ontology.Ref, To: "sales:record"},
@@ -886,12 +898,15 @@ func (m *Module) declareActions() {
 			}
 			return ""
 		},
-		Validate: func(_ context.Context, _ Caller, d *Deal, in ontology.Input) []ontology.FieldError {
+		// A deal moves one stage at a time: the pack's next stage is the one open.
+		Open: func(_ context.Context, _ Caller, d *Deal) map[string][]string {
 			defer m.locked()()
-			if !slices.Contains(m.pack(d.Tenant).Stages, in.Params["to"].(string)) {
-				return []ontology.FieldError{{Param: "to", Code: "not_allowed"}}
+			stages := m.pack(d.Tenant).Stages
+			stage, _, _, _, _ := m.derived(d)
+			if i := slices.Index(stages, stage); i >= 0 && i+1 < len(stages) {
+				return map[string][]string{"to": {stages[i+1]}}
 			}
-			return nil
+			return map[string][]string{"to": {}}
 		},
 		Apply: func(_ context.Context, c Caller, d *Deal, in ontology.Input) (ontology.Result, error) {
 			defer m.locked()()
@@ -927,6 +942,18 @@ func (m *Module) declareActions() {
 			s := &Stakeholder{ID: m.id("sh"), Tenant: c.Tenant, Owner: c.User, Account: account, Name: in.Params["name"].(string), Revision: 1}
 			m.stakeholders[s.ID] = s
 			return ontology.Result{Type: "stakeholder", ID: s.ID}, nil
+		},
+	})
+	ontology.AddAction(reg, ontology.ActionType[Caller, *Stakeholder]{
+		Name: "stakeholder.brief", Label: "Brief a partner", LabelZh: "同步伙伴", On: "stakeholder",
+		Description: "Tell a partner who works with the rep what changed on the account. Only for partners.",
+		Params:      map[string]ontology.Param{"note": {Type: ontology.Text, Required: true}},
+		Permission:  "sales:stakeholder.create", Agent: ontology.Propose,
+		When: &ontology.When{Property: "type", In: []string{"partner"}},
+		Apply: func(_ context.Context, _ Caller, s *Stakeholder, _ ontology.Input) (ontology.Result, error) {
+			defer m.locked()()
+			s.Revision++
+			return ontology.Result{ID: s.ID}, nil
 		},
 	})
 	ontology.AddAction(reg, ontology.ActionType[Caller, *Deal]{

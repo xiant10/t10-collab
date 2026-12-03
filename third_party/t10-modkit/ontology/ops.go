@@ -30,6 +30,11 @@ type ActionState struct {
 	Action  string `json:"action"`
 	Allowed bool   `json:"allowed"`
 	Reason  string `json:"reason,omitempty"`
+	// Open, on an allowed action, names for an enum parameter the values that
+	// can be taken on this object by this caller now.
+	Open map[string][]string `json:"open,omitempty"`
+	// Needs, on an action refused by its When, is what it needs.
+	Needs *Needs `json:"needs,omitempty"`
 }
 
 // ObjectAnswer is one object as the routes and tools answer it.
@@ -156,33 +161,91 @@ func (r *Registry[C]) ref(objectType, id string) string {
 func (r *Registry[C]) objectType(name string) (*objectEntry[C], *Error) {
 	t, ok := r.types[name]
 	if !ok {
-		return nil, Fail(http.StatusNotFound, "unknown_type", "the descriptor declares no type "+name)
+		return nil, withAllowed(Fail(http.StatusNotFound, "unknown_type", "the descriptor declares no type "+name), sortedKeys(r.types))
 	}
 	return t, nil
 }
 
+// unknownAction refuses an action the descriptor doesn't declare, naming the
+// ones it does: for an agent, only those an agent may propose or take.
+func (r *Registry[C]) unknownAction(ctx context.Context, name string) *Error {
+	known := []string{}
+	for _, n := range r.actionOrder {
+		if !IsAgent(ctx) || r.actions[n].info.Agent != Never {
+			known = append(known, n)
+		}
+	}
+	return withAllowed(Fail(http.StatusNotFound, "unknown_action", "the descriptor declares no action "+name), known)
+}
+
 func (r *Registry[C]) states(ctx context.Context, c C, objectType string, rec any) []ActionState {
 	out := []ActionState{}
+	view := r.viewOnce(ctx, c, objectType, rec)
 	for _, name := range r.actionOrder {
 		a := r.actions[name]
 		if a.info.On != objectType {
 			continue
 		}
-		out = append(out, r.state(ctx, c, name, a, rec))
+		out = append(out, r.state(ctx, c, name, a, rec, view))
 	}
 	return out
 }
 
-func (r *Registry[C]) state(ctx context.Context, c C, name string, a *actionEntry[C], rec any) ActionState {
+// viewOnce reads an object's view the first time it's needed, for the When
+// checks of its actions.
+func (r *Registry[C]) viewOnce(ctx context.Context, c C, objectType string, rec any) func() Object {
+	var once sync.Once
+	var o Object
+	return func() Object {
+		once.Do(func() {
+			if t, ok := r.types[objectType]; ok && rec != nil {
+				o = t.view(ctx, c, rec)
+			}
+		})
+		return o
+	}
+}
+
+// state is whether the caller may take an action on rec now: the permission,
+// then the declared When on the caller's view, then the module's Available,
+// then its Open, which leaves the action not allowed when a required
+// parameter has no open value.
+func (r *Registry[C]) state(ctx context.Context, c C, name string, a *actionEntry[C], rec any, view func() Object) ActionState {
 	if !r.opts.Can(c, a.info.Permission) {
 		return ActionState{Action: name, Reason: "forbidden"}
+	}
+	if w := a.info.When; w != nil && a.info.On != "" {
+		is, seen := view().Properties[w.Property].(string)
+		if !seen {
+			// A caller who can't see the property isn't told its value.
+			return ActionState{Action: name, Reason: ErrWrongState.Code}
+		}
+		if !w.holds(is) {
+			return ActionState{Action: name, Reason: ErrWrongState.Code, Needs: &Needs{Property: w.Property, Is: is, In: w.In, NotIn: w.NotIn}}
+		}
 	}
 	if a.available != nil {
 		if reason := a.available(ctx, c, rec); reason != "" {
 			return ActionState{Action: name, Reason: reason}
 		}
 	}
-	return ActionState{Action: name, Allowed: true}
+	s := ActionState{Action: name, Allowed: true}
+	if a.open != nil && a.info.On != "" {
+		for param, values := range a.open(ctx, c, rec) {
+			p, ok := a.info.Params[param]
+			if !ok || p.Type != Enum {
+				continue
+			}
+			if len(values) == 0 && p.Required {
+				return ActionState{Action: name, Reason: ErrWrongState.Code}
+			}
+			if s.Open == nil {
+				s.Open = map[string][]string{}
+			}
+			s.Open[param] = nonNil(slices.Clone(values))
+		}
+	}
+	return s
 }
 
 // maskTitle is a title as an agent sees it: masked when its property is sensitive,
@@ -466,7 +529,7 @@ func (r *Registry[C]) Follow(ctx context.Context, c C, objectType, id, link stri
 	}
 	l, ok := t.info.Links[link]
 	if !ok {
-		return SearchAnswer{}, Fail(http.StatusNotFound, "unknown_link", objectType+" declares no link "+link)
+		return SearchAnswer{}, withAllowed(Fail(http.StatusNotFound, "unknown_link", objectType+" declares no link "+link), sortedKeys(t.info.Links))
 	}
 	if limit == 0 {
 		limit = DefaultLimit
@@ -627,6 +690,7 @@ type prepared[C any] struct {
 	name    string
 	action  *actionEntry[C]
 	rec     any
+	view    Object
 	current int64
 	params  map[string]any
 }
@@ -637,7 +701,7 @@ type prepared[C any] struct {
 func (r *Registry[C]) prepare(ctx context.Context, c C, name string, req ActionRequest, needRevision bool) (*prepared[C], []FieldError, *Error) {
 	a, ok := r.actions[name]
 	if !ok {
-		return nil, nil, Fail(http.StatusNotFound, "unknown_action", "the descriptor declares no action "+name)
+		return nil, nil, r.unknownAction(ctx, name)
 	}
 	p := &prepared[C]{name: name, action: a}
 	if a.info.On != "" {
@@ -650,24 +714,52 @@ func (r *Registry[C]) prepare(ctx context.Context, c C, name string, req ActionR
 			return nil, nil, r.asError(err)
 		}
 		p.rec = rec
-		p.current = r.types[objectType].view(ctx, c, rec).Revision
+		p.view = r.types[objectType].view(ctx, c, rec)
+		p.current = p.view.Revision
 	} else if req.Object != "" {
 		return nil, nil, invalid("%s creates an object, so it takes no object", name)
 	}
-	// A stale revision is told first: the caller re-reads before anything else.
+	// A stale revision is told first, with the current one: the caller re-reads
+	// before anything else.
 	if a.info.On != "" && req.Revision != 0 && req.Revision != p.current {
-		return p, []FieldError{{Code: ErrStaleRevision.Code}}, nil
+		current := p.current
+		return p, []FieldError{{Code: ErrStaleRevision.Code, Revision: &current}}, nil
 	}
-	if s := r.state(ctx, c, name, a, p.rec); !s.Allowed {
-		return p, []FieldError{{Code: s.Reason}}, nil
+	s := r.state(ctx, c, name, a, p.rec, func() Object { return p.view })
+	if !s.Allowed {
+		return p, []FieldError{{Code: s.Reason, Needs: s.Needs}}, nil
 	}
 	d, e := r.describe(ctx, c)
 	if e != nil {
 		return nil, nil, e
 	}
-	params, errs := decodeParams(req.Params, d.Params(name))
+	declared := d.Params(name)
+	params, errs := decodeParams(req.Params, declared)
 	p.params = params
 	if a.info.On != "" {
+		variantBy := r.types[a.info.On].info.VariantBy
+		variant, _ := p.view.Properties[variantBy].(string)
+		for i, f := range errs {
+			if f.Code != "not_allowed" {
+				continue
+			}
+			if open, ok := s.Open[f.Param]; ok {
+				// What is open on this object is what would fit.
+				errs[i].Allowed, errs[i].AllowedCapped = capAllowed(open)
+			} else if variantBy != "" {
+				errs[i].Allowed, errs[i].AllowedCapped = capAllowed(d.VariantValues(a.info.On, f.Param, variant, declared[f.Param].Values))
+			}
+		}
+		// A declared value that isn't open on this object is refused before the
+		// module's own checks.
+		for _, param := range sortedKeys(s.Open) {
+			if v, ok := params[param].(string); ok && !slices.Contains(s.Open[param], v) {
+				f := FieldError{Param: param, Code: "not_allowed"}
+				f.Allowed, f.AllowedCapped = capAllowed(s.Open[param])
+				errs = append(errs, f)
+				delete(params, param)
+			}
+		}
 		if req.Revision == 0 && needRevision {
 			errs = append(errs, FieldError{Param: "revision", Code: "required"})
 		}
@@ -681,7 +773,7 @@ func (r *Registry[C]) prepare(ctx context.Context, c C, name string, req ActionR
 // refusal turns prepare's field errors into apply's answer.
 func refusal(errs []FieldError) *Error {
 	if len(errs) == 1 && errs[0].Param == "" {
-		return reasonError(errs[0].Code)
+		return reasonError(errs[0])
 	}
 	e := Fail(http.StatusBadRequest, "invalid_params", "")
 	e.Errors = errs
@@ -757,7 +849,7 @@ func (r *Registry[C]) Apply(ctx context.Context, c C, name string, req ActionReq
 		if keyed {
 			_ = r.opts.Undo.ReleaseReplay(context.WithoutCancel(ctx), who.Tenant, who.User, replayScope, in.IdempotencyKey)
 		}
-		return ApplyAnswer{}, r.asError(err)
+		return ApplyAnswer{}, r.staleWithRevision(ctx, c, a.info.On, req.Object, r.asError(err))
 	}
 	// From here the change is made: a failure keeps the key claimed, and a
 	// retry with it answers request_in_progress instead of applying again.
@@ -798,6 +890,23 @@ func (r *Registry[C]) Apply(ctx context.Context, c C, name string, req ActionReq
 		}
 	}
 	return out, nil
+}
+
+// staleWithRevision adds the object's current revision to a stale_revision the
+// module's own command answered, which it found after prepare read it.
+func (r *Registry[C]) staleWithRevision(ctx context.Context, c C, objectType, ref string, e *Error) *Error {
+	if !errors.Is(e, ErrStaleRevision) || e.Revision != nil || objectType == "" {
+		return e
+	}
+	_, _, id, _ := SplitRef(ref)
+	rec, err := r.types[objectType].get(ctx, c, id)
+	if err != nil {
+		return e
+	}
+	out := *e
+	current := r.types[objectType].view(ctx, c, rec).Revision
+	out.Revision = &current
+	return &out
 }
 
 // changed is the object an apply or undo answers, read again. It is left out
@@ -921,7 +1030,7 @@ func (r *Registry[C]) undo(ctx context.Context, c C, id, agent string) (ApplyAns
 func (r *Registry[C]) Propose(ctx context.Context, c C, agent, name string, req ActionRequest) (Proposal, []FieldError, error) {
 	a, ok := r.actions[name]
 	if !ok {
-		return Proposal{}, nil, Fail(http.StatusNotFound, "unknown_action", "the descriptor declares no action "+name)
+		return Proposal{}, nil, r.unknownAction(ctx, name)
 	}
 	if a.info.Agent != Propose && a.info.Agent != Undoable {
 		return Proposal{}, nil, ErrNotAllowedForAgent
@@ -932,7 +1041,7 @@ func (r *Registry[C]) Propose(ctx context.Context, c C, agent, name string, req 
 	}
 	if len(errs) > 0 {
 		if len(errs) == 1 && errs[0].Param == "" {
-			return Proposal{}, nil, reasonError(errs[0].Code)
+			return Proposal{}, nil, reasonError(errs[0])
 		}
 		return Proposal{}, errs, nil
 	}

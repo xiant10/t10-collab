@@ -23,7 +23,8 @@ import (
 
 // A made-up company's pack, version 3, and another tenant's.
 var (
-	pack = ledgermod.Pack{Version: 3, Stages: []string{"线索", "商机", "在跟", "中标待签", "交付"}, Roles: []string{"决策人", "使用人"},
+	pack = ledgermod.Pack{Version: 3, Stages: []string{"线索", "商机", "在跟", "中标待签", "交付"},
+		StageLabels: map[string]string{"线索": "Lead", "商机": "Opportunity", "在跟": "Following up", "中标待签": "Won, to sign", "交付": "Delivery"}, Roles: []string{"决策人", "使用人"},
 		Kinds: []string{"拜访", "情报收集", "需求挖掘"}, ManagerSees: "bands",
 		Fields: []ledgermod.Field{{Key: "F", Name: "Family", NameZh: "家庭", Sensitive: true}, {Key: "hobby", Name: "Hobby", NameZh: "爱好"}}}
 	otherPack = ledgermod.Pack{Version: 7, Stages: []string{"open", "won"}, Roles: []string{"buyer"}, Kinds: []string{"call"}}
@@ -569,10 +570,18 @@ func TestValidateAndApplyRefusals(t *testing.T) {
 	w.call("POST", "/v1/actions/record.add/apply", w.as(w.rep), map[string]any{"object": ref, "revision": rev, "params": map[string]any{"kind": "call", "summary": "x"}}, "Idempotency-Key", "k-bad").want(t, 400, "invalid_params")
 
 	// The wrong state: a deal at its last stage moves no further.
-	w.call("POST", "/v1/actions/deal.set_stage/apply", w.as(w.rep), map[string]any{"object": ref, "revision": rev, "params": map[string]any{"to": "交付"}}).want(t, 200, "")
+	w.advance(ref, "商机", "在跟", "中标待签", "交付")
 	w.call("POST", "/v1/actions/deal.set_stage/apply", w.as(w.rep), map[string]any{"object": ref, "revision": w.revision(w.rep, ref), "params": map[string]any{"to": "线索"}}).want(t, 409, "wrong_state")
-	if n := len(w.m.Records()); n != 1 {
-		t.Fatalf("want only the one stage record, have %d", n)
+	if n := len(w.m.Records()); n != 4 {
+		t.Fatalf("want only the four stage records, have %d", n)
+	}
+}
+
+// advance moves a deal through stages, one at a time, as the rep.
+func (w *world) advance(ref string, stages ...string) {
+	w.t.Helper()
+	for _, s := range stages {
+		w.call("POST", "/v1/actions/deal.set_stage/apply", w.as(w.rep), map[string]any{"object": ref, "revision": w.revision(w.rep, ref), "params": map[string]any{"to": s}}).want(w.t, 200, "")
 	}
 }
 
@@ -805,14 +814,18 @@ func TestInterruptedUndo(t *testing.T) {
 func TestStageChangeRecomputes(t *testing.T) {
 	w := newWorld(t)
 	ref := dealRef(w.deal)
-	w.call("POST", "/v1/actions/deal.set_stage/apply", w.as(w.rep), map[string]any{"object": ref, "revision": w.revision(w.rep, ref), "params": map[string]any{"to": "在跟"}}).want(t, 200, "")
+	w.advance(ref, "商机", "在跟")
 	s := w.call("GET", "/v1/objects/deal/"+w.deal+"?sources=stage", w.as(w.rep), nil)
-	stageRecord := "sales:record:" + w.m.Records()[0].ID
+	stageRecord := "sales:record:" + w.m.Records()[1].ID
 	if get(s.body, "properties", "stage") != "在跟" || !slices.Contains(toStrings(get(s.body, "sources", "stage")), stageRecord) {
 		t.Fatalf("stage: %s", s.raw)
 	}
-	// A stage outside the pack is refused, by the module's own check.
-	w.call("POST", "/v1/actions/deal.set_stage/apply", w.as(w.rep), map[string]any{"object": ref, "revision": w.revision(w.rep, ref), "params": map[string]any{"to": "won"}}).want(t, 400, "invalid_params")
+	// A stage that isn't open on the deal is refused, naming the one that is.
+	bad := w.call("POST", "/v1/actions/deal.set_stage/apply", w.as(w.rep), map[string]any{"object": ref, "revision": w.revision(w.rep, ref), "params": map[string]any{"to": "won"}})
+	bad.want(t, 400, "invalid_params")
+	if !strings.Contains(bad.raw, `"param":"to","code":"not_allowed","allowed":["中标待签"]`) {
+		t.Fatalf("not open: %s", bad.raw)
+	}
 }
 
 // --- proposals (spec: ontology/actions) ---
