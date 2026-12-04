@@ -14,7 +14,7 @@ The core descriptor is pinned in [ontology.json](ontology.json). `internal/ontol
 
 ## Objects
 
-Every read applies collab's one access policy (`internal/policy`) in SQL before sorting and paging, as the routes do. Anything the caller can't read answers `404` and is left out of searches and resolves.
+Every read applies collab's one access policy (`internal/policy`) in SQL before sorting and paging, as the routes do. The filter, sort, cursor and free text beside it come from t10-modkit's `ontology/search`, over a map of the properties collab can query to their SQL, so collab pages as every module does: by the sort property, then by ID, both in the sort's direction. Anything the caller can't read answers `404` and is left out of searches and resolves.
 
 | Type | Reads for | Holds |
 | --- | --- | --- |

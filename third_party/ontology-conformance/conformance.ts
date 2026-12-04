@@ -130,6 +130,45 @@ export async function runSuite(base: string, config: Config, log: (line: string)
 		manifest = m.body;
 		must((manifest.features ?? []).includes("ontology"), "features doesn't list ontology");
 	});
+	await check("the config's fixtures fit", async () => {
+		// Each fixture's object, as in_scope reads it, must list its action the way the checks that use it need, or
+		// those checks fail for the config rather than the module. The rules are the template's module.md.
+		const wants: [string, ActionCase, string][] = [
+			["forbidden", config.forbidden, "forbidden"],
+			["wrong_state", config.wrong_state, "wrong_state"],
+			["apply", config.apply, ""],
+		];
+		const problems: string[] = [];
+		for (const [name, c, reason] of wants) {
+			if (!c.object) continue; // a create has no object to list it
+			let ref: string | undefined;
+			try {
+				ref = await resolveRef(c.object);
+			} catch (e) {
+				problems.push(`${name}: ${e instanceof Error ? e.message : e}`);
+				continue;
+			}
+			const got = await call("GET", objectPath(ref!), person);
+			if (got.status !== 200) {
+				problems.push(`${name}: ${ref} isn't visible to in_scope (${got.status}); name a record in_scope sees`);
+				continue;
+			}
+			const entry = (got.body.actions ?? []).find((a: Json) => a.action === c.action);
+			const first = c.object.startsWith("$") ? ` (${c.object} resolved to it: the first record in the type's default sort that in_scope sees)` : "";
+			if (!entry) {
+				problems.push(`${name}: ${ref}${first} doesn't list ${c.action} among its actions; name an action on its type`);
+			} else if (reason === "" && !entry.allowed) {
+				problems.push(`${name}: ${c.action} isn't allowed on ${ref}${first}, reason ${entry.reason}; ${c.object.startsWith("$") ? `${c.object.split(":")[0]}:<type>` : "the object"} must be a record the action is allowed on`);
+			} else if (reason === "forbidden" && entry.allowed) {
+				problems.push(`${name}: ${c.action} is allowed on ${ref}${first} for in_scope; it must be refused by the module's own rule, which an administrator doesn't pass (in_scope is a tenant administrator when the module runs alone), such as only a record's author may`);
+			} else if (reason === "wrong_state" && entry.allowed) {
+				problems.push(`${name}: ${c.action} is allowed on ${ref}${first}; name a record whose state refuses it`);
+			} else if (reason !== "" && entry.reason !== reason) {
+				problems.push(`${name}: ${c.action} on ${ref}${first} is refused with ${entry.reason}, not ${reason}`);
+			}
+		}
+		must(problems.length === 0, problems.join("; "));
+	});
 	await check("descriptor answers people and agents, not anonymous callers", async () => {
 		const d = await call("GET", "/v1/ontology", person);
 		must(d.status === 200, `a person's token answered ${d.status}`);
@@ -985,6 +1024,13 @@ const breaks: Record<string, string> = {
 	partial: "a broken tenant layer is served partially",
 };
 
+// Configs that don't fit the unbroken stub, and the check each must fail first.
+const configBreaks: Record<string, [(c: Config) => Config, string]> = {
+	"fixture-forbidden": [(c) => ({ ...c, forbidden: c.apply }), "the config's fixtures fit"],
+	"fixture-wrong-state": [(c) => ({ ...c, wrong_state: c.apply }), "the config's fixtures fit"],
+	"fixture-apply": [(c) => ({ ...c, apply: c.wrong_state }), "the config's fixtures fit"],
+};
+
 async function freePort(): Promise<number> {
 	return new Promise((resolve) => {
 		const s = createServer().listen(0, "127.0.0.1", () => {
@@ -1027,6 +1073,13 @@ async function selfTest(): Promise<number> {
 			bad++;
 			console.error(`the unbroken stub fails:\n  ${clean.join("\n  ")}`);
 		}
+		for (const [rule, [broken, want]] of Object.entries(configBreaks)) {
+			const failed = await withStub(binary, "", (base) => runSuite(base, broken(structuredClone(config))));
+			if (!failed[0]?.startsWith(want)) {
+				bad++;
+				console.error(`config break ${rule} should fail "${want}" first, but failed: ${failed.join("; ") || "nothing"}`);
+			}
+		}
 		for (const [rule, want] of Object.entries(breaks)) {
 			const failed = await withStub(binary, rule, (base) => runSuite(base, config));
 			if (!failed.some((f) => f.startsWith(want))) {
@@ -1034,7 +1087,7 @@ async function selfTest(): Promise<number> {
 				console.error(`-break ${rule} should fail "${want}", but failed: ${failed.join("; ") || "nothing"}`);
 			}
 		}
-		console.log(bad === 0 ? `ontology conformance self-test passed (${Object.keys(breaks).length} broken stubs caught)` : `ontology conformance self-test: ${bad} wrong`);
+		console.log(bad === 0 ? `ontology conformance self-test passed (${Object.keys(breaks).length} broken stubs and ${Object.keys(configBreaks).length} broken configs caught)` : `ontology conformance self-test: ${bad} wrong`);
 		return bad === 0 ? 0 : 1;
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
