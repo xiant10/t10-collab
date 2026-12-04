@@ -377,10 +377,10 @@ export async function runSuite(base: string, config: Config, log: (line: string)
 		}
 		return undefined;
 	};
+	// A module need not have an enum parameter; the checks of one skip without it.
+	const firstEnumCase = await enumCase();
 	await check("parameter errors say what would fit", async () => {
-		const c = await enumCase();
-		must(c, "no object in_scope sees has an allowed action with an enum parameter");
-		const { action, object, param, values } = c!;
+		const { action, object, param, values } = firstEnumCase!;
 		const outside = await validate(action, object, { [param]: `conformance-${randomUUID()}`, conformance_unknown: 1 });
 		must(outside.status === 200 && outside.body?.valid === false, `validate answered ${outside.status} ${outside.text}`);
 		const notAllowed = errorOn(outside, param);
@@ -393,7 +393,7 @@ export async function runSuite(base: string, config: Config, log: (line: string)
 		const typed = await validate(action, object, { [param]: 5 });
 		const wrong = errorOn(typed, param);
 		must(wrong?.code === "wrong_type" && typeof wrong.expected === "string" && wrong.expected.startsWith("enum"), `a number for ${param} answered ${JSON.stringify(wrong)}`);
-	});
+	}, firstEnumCase ? undefined : "no object in_scope sees has an allowed action with an enum parameter that has values");
 	await check("stale_revision names the current revision", async () => {
 		const b = await body(config.apply);
 		const v = await validate(config.apply.action, b.object, b.params, (b.revision ?? 0) + 1000);
