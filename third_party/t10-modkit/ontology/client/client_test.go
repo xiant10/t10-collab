@@ -256,7 +256,7 @@ func TestClientSpec(t *testing.T) {
 	var load struct{ Ontologies, Unavailable []string }
 	_ = json.Unmarshal(byName["load"].Result, &load)
 	// Two modules, one with an ontology; a newer major version; one down.
-	if !reflect.DeepEqual(load.Ontologies, []string{"sales"}) || !reflect.DeepEqual(load.Unavailable, []string{"down"}) {
+	if !reflect.DeepEqual(load.Ontologies, []string{"partial", "sales"}) || !reflect.DeepEqual(load.Unavailable, []string{"down"}) {
 		t.Fatalf("load: %+v", load)
 	}
 	var resolved client.Resolved
@@ -279,6 +279,13 @@ func TestClientSpec(t *testing.T) {
 	}
 	if !strings.Contains(string(mustJSON(byName["invalid params"].Error.Details)), `"allowed":["拜访"]`) {
 		t.Errorf("invalid params details: %v", byName["invalid params"].Error.Details)
+	}
+	// A tenant whose pack breaks a rule is described partially, and its transitions come through.
+	var partial, described ontology.Descriptor
+	_ = json.Unmarshal(byName["describe a partial tenant"].Result, &partial)
+	_ = json.Unmarshal(byName["describe"].Result, &described)
+	if !partial.Tenant.Partial || described.Tenant.Partial || len(described.Tenant.ObjectTypes["deal"].Transitions["stage"]) != 2 {
+		t.Errorf("partial %v, transitions %v", partial.Tenant.Partial, described.Tenant.ObjectTypes["deal"].Transitions)
 	}
 	var deal any
 	_ = json.Unmarshal(byName["get a deal"].Result, &deal)
@@ -303,6 +310,8 @@ func record(t *testing.T) {
 	m.AddDeal(rep, account, "Spare parts", 8_000_00, "")
 	m.Link(deal, m.AddStakeholder(rep, account, "Wang", "13800000000", nil), "决策人")
 	other := m.AddDeal(ledgermod.Rep("t1", "rep2"), m.AddAccount(ledgermod.Rep("t1", "rep2"), "Rival"), "Hidden", 1, "")
+	// Tenant t2's pack, stored before packs were checked, breaks a rule.
+	m.LoadPack("t2", ledgermod.Pack{Version: 1, Stages: []string{"open", "won"}, Fields: []ledgermod.Field{{Key: "name", Name: "Name again"}}})
 
 	mux := http.NewServeMux()
 	ontology.Mount(mux, m.Registry.Routes())
@@ -310,10 +319,12 @@ func record(t *testing.T) {
 		"sales":  `{"id":"sales","api_version":1,"action_prefix":"sales","enabled":true,"features":["ontology"]}`,
 		"collab": `{"id":"collab","api_version":1,"action_prefix":"work","enabled":true,"features":["attention"]}`,
 		"future": `{"id":"future","api_version":2,"action_prefix":"future","enabled":true,"features":["ontology"]}`,
+		// The same test module, as a person in tenant t2 reaches it.
+		"partial": `{"id":"partial","api_version":1,"action_prefix":"sales","enabled":true,"features":["ontology"]}`,
 	}
 	var f fixture
 	f.Tokens = tokens
-	f.Modules = []fixtureModule{{ID: "sales"}, {ID: "collab"}, {ID: "future"}, {ID: "down", Down: true}}
+	f.Modules = []fixtureModule{{ID: "sales"}, {ID: "collab"}, {ID: "future"}, {ID: "partial"}, {ID: "down", Down: true}}
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		module, path, _ := strings.Cut(strings.TrimPrefix(r.URL.RequestURI(), "/m/"), "/")
 		path = "/" + path
@@ -323,12 +334,15 @@ func record(t *testing.T) {
 		case path == "/v1/module":
 			rec.Header().Set("Content-Type", "application/json")
 			rec.WriteString(manifests[module])
-		case module == "sales":
+		case module == "sales" || module == "partial":
 			// ledgermod's test tokens stand in for the person's verified JWT.
 			req := r.Clone(r.Context())
 			req.URL.Path, req.RequestURI = strings.SplitN(path, "?", 2)[0], ""
 			req.Body = io.NopCloser(bytes.NewReader(body))
 			req.Header.Set("Authorization", "Bearer person:t1:rep1")
+			if module == "partial" {
+				req.Header.Set("Authorization", "Bearer person:t2:rep1")
+			}
 			mux.ServeHTTP(rec, req)
 		default:
 			rec.WriteHeader(404)
@@ -364,6 +378,7 @@ func record(t *testing.T) {
 	}
 	add("load", "load", "person", map[string]any{})
 	add("describe", "describe", "person", map[string]any{"module": "sales"})
+	add("describe a partial tenant", "describe", "person", map[string]any{"module": "partial"})
 	add("search a page", "search", "person", map[string]any{"module": "sales", "type": "deal", "query": map[string]any{"limit": 1, "sort": map[string]any{"property": "amount", "desc": true}}})
 	add("get a deal", "get", "person", map[string]any{"ref": dealRef})
 	add("a hidden deal", "get", "person", map[string]any{"ref": "sales:deal:" + other})

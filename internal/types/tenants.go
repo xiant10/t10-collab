@@ -72,6 +72,11 @@ func Tailor(tenant, base Definition) error {
 	if len(t.Transitions) != len(base.Transitions) {
 		return invalid("a tenant version keeps the default's transitions")
 	}
+	for i := range t.Transitions {
+		if t.Transitions[i].Agent != base.Transitions[i].Agent {
+			return invalid("a tenant version keeps whether step %s is closed to assistants", base.Transitions[i].ID)
+		}
+	}
 	t.Transitions = slices.Clone(t.Transitions)
 	for i := range t.Transitions {
 		t.Transitions[i].Label, t.Transitions[i].Requires = base.Transitions[i].Label, base.Transitions[i].Requires

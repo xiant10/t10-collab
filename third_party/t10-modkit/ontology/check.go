@@ -60,6 +60,16 @@ func CheckCore(d Descriptor) error {
 		if t.VariantBy != "" && t.Properties[t.VariantBy].Type != Enum {
 			fail("%s.variant_by: %q isn't one of its enum properties", name, t.VariantBy)
 		}
+		for _, prop := range sortedKeys(t.Transitions) {
+			seen := map[string]bool{}
+			for _, tr := range t.Transitions[prop] {
+				checkTransition(fail, name, prop, tr, t, t.Properties[prop].Values, t.Properties[t.VariantBy].Values, func(_ string, values []string) []string { return values })
+				if seen[tr.Variant+"\x00"+tr.ID] {
+					fail("%s.transitions.%s: %q is declared twice", name, prop, tr.ID)
+				}
+				seen[tr.Variant+"\x00"+tr.ID] = true
+			}
+		}
 		for link, l := range t.Links {
 			if !keyPattern.MatchString(link) {
 				fail("%s.links.%s: isn't a key", name, link)
@@ -118,6 +128,32 @@ func CheckCore(d Descriptor) error {
 		}
 		if a.When != nil {
 			checkWhen(fail, name, a, target)
+		}
+		transitionParams := 0
+		for _, param := range sortedKeys(a.Params) {
+			p := a.Params[param]
+			if p.Transition == "" {
+				continue
+			}
+			transitionParams++
+			tp, ok := target.Properties[p.Transition]
+			switch {
+			case a.On == "":
+				fail("%s.%s: picks a transition, but the action creates an object", name, param)
+			case p.Type != Enum:
+				fail("%s.%s: picks a transition, so it's an enum", name, param)
+			case !ok || tp.Type != Enum || tp.Sensitivity != "":
+				fail("%s.%s: %q isn't one of %s's core enum properties without a sensitivity", name, param, p.Transition, a.On)
+			}
+			if p.Label {
+				fail("%s.%s: picks a transition, so it isn't \"label\": true", name, param)
+			}
+			if len(p.Values) > 0 {
+				fail("%s.%s: picks a transition, so its values are the transitions' IDs, not declared ones", name, param)
+			}
+		}
+		if transitionParams > 1 {
+			fail("%s: has %d parameters that pick a transition; an action has at most one", name, transitionParams)
 		}
 		switch a.Agent {
 		case Never, Propose:
@@ -208,98 +244,256 @@ func checkProperty(fail func(string, ...any), where, name string, p Property, de
 
 // CheckTenant reports every way a tenant layer does more than add: a type, link
 // or action the core doesn't declare, a property that redeclares a core one,
-// values on something that isn't an enum, or values on an action parameter that
-// isn't a label, unless the action's tier is never.
+// values on something that isn't an enum, values on an action parameter that
+// isn't a label (unless the action's tier is never) or that picks a transition,
+// value_info or transitions that don't fit. A module calls it when
+// configuration is saved, on the layer it would make.
 func CheckTenant(core Descriptor, t Tenant) error {
-	var errs []string
-	fail := func(format string, args ...any) { errs = append(errs, "tenant: "+fmt.Sprintf(format, args...)) }
-	addValues := func(where string, values map[string][]string, coreProps, added map[string]Property) {
-		for prop := range values {
-			p, ok := coreProps[prop]
-			if !ok {
-				p, ok = added[prop]
-			}
-			if !ok {
-				fail("%s.%s: adds values to a property that isn't declared", where, prop)
-			} else if p.Type != Enum {
-				fail("%s.%s: adds values to a %s, not an enum", where, prop, p.Type)
-			}
-		}
-	}
-	addProperties := func(where string, added, coreProps map[string]Property) {
-		for prop, p := range added {
+	_, problems := SanitizeTenant(core, t)
+	return joined(problems)
+}
+
+// SanitizeTenant answers a tenant layer without the parts that break a rule,
+// and what it left out. It only removes, in dependency order: values and
+// properties, then value_info, then transitions, so a transition naming a
+// value that was left out goes with it.
+func SanitizeTenant(core Descriptor, t Tenant) (Tenant, []string) {
+	var problems []string
+	fail := func(format string, args ...any) { problems = append(problems, "tenant: "+fmt.Sprintf(format, args...)) }
+	out := Tenant{Revision: t.Revision}
+	// properties keeps the added properties that break no rule.
+	properties := func(where string, added, coreProps map[string]Property, variantBy string, typeName string) map[string]Property {
+		var kept map[string]Property
+		for _, prop := range sortedKeys(added) {
+			p := added[prop]
+			bad := false
 			if _, ok := coreProps[prop]; ok {
 				fail("%s.%s: redeclares a core property", where, prop)
+				bad = true
 			}
+			n := len(problems)
 			checkProperty(func(format string, args ...any) { fail(format, args...) }, where+"."+prop, prop, p, func(string) bool { return true })
+			bad = bad || len(problems) > n
+			if p.Variant != "" && variantBy == "" {
+				fail("%s.%s: names a variant, but %s has no variant_by", where, prop, typeName)
+				bad = true
+			}
+			if !bad {
+				if kept == nil {
+					kept = map[string]Property{}
+				}
+				kept[prop] = p
+			}
 		}
+		return kept
 	}
-	for name, layer := range t.ObjectTypes {
+	// values keeps the values added to enums that exist.
+	values := func(where string, added map[string][]string, coreProps, kept map[string]Property) map[string][]string {
+		var out map[string][]string
+		for _, prop := range sortedKeys(added) {
+			p, ok := coreProps[prop]
+			if !ok {
+				p, ok = kept[prop]
+			}
+			switch {
+			case !ok:
+				fail("%s.%s: adds values to a property that isn't declared", where, prop)
+			case p.Type != Enum:
+				fail("%s.%s: adds values to a %s, not an enum", where, prop, p.Type)
+			default:
+				if out == nil {
+					out = map[string][]string{}
+				}
+				out[prop] = added[prop]
+			}
+		}
+		return out
+	}
+	for _, name := range sortedKeys(t.ObjectTypes) {
+		layer := t.ObjectTypes[name]
 		ot, ok := core.ObjectTypes[name]
 		if !ok {
 			fail("object_types.%s: isn't a core type; a tenant layer adds no types", name)
 			continue
 		}
-		addProperties(name, layer.Properties, ot.Properties)
-		for prop, p := range layer.Properties {
-			if p.Variant != "" && ot.VariantBy == "" {
-				fail("%s.%s: names a variant, but %s has no variant_by", name, prop, name)
-			}
-		}
-		addValues(name, layer.Values, ot.Properties, layer.Properties)
-		for prop, entries := range layer.ValueInfo {
-			p, ok := ot.Properties[prop]
-			if !ok {
-				p, ok = layer.Properties[prop]
-			}
-			if !ok || p.Type != Enum {
-				fail("%s.value_info.%s: isn't one of its enum properties", name, prop)
-				continue
-			}
-			values := appendNew(p.Values, layer.Values[prop])
-			variants := appendNew(ot.Properties[ot.VariantBy].Values, layer.Values[ot.VariantBy])
-			for _, e := range entries {
-				if !slices.Contains(values, e.Value) {
-					fail("%s.value_info.%s: %q isn't one of its values", name, prop, e.Value)
-				}
-				switch {
-				case e.Variant == "":
-				case ot.VariantBy == "":
-					fail("%s.value_info.%s: names a variant, but %s has no variant_by", name, prop, name)
-				case !slices.Contains(variants, e.Variant):
-					fail("%s.value_info.%s: variant %q isn't one of %s.%s's values", name, prop, e.Variant, name, ot.VariantBy)
-				}
-			}
-		}
-		for link, ll := range layer.Links {
+		kept := TenantType{}
+		kept.Properties = properties(name, layer.Properties, ot.Properties, ot.VariantBy, name)
+		kept.Values = values(name, layer.Values, ot.Properties, kept.Properties)
+		for _, link := range sortedKeys(layer.Links) {
+			ll := layer.Links[link]
 			cl, ok := ot.Links[link]
 			if !ok {
 				fail("%s.links.%s: isn't a core link", name, link)
 				continue
 			}
-			addProperties(name+".links."+link, ll.Properties, cl.Properties)
-			addValues(name+".links."+link, ll.Values, cl.Properties, ll.Properties)
+			props := properties(name+".links."+link, ll.Properties, cl.Properties, "", name+".links."+link)
+			// A link's properties carry no variant.
+			kl := TenantLink{Properties: props, Values: values(name+".links."+link, ll.Values, cl.Properties, props)}
+			if kept.Links == nil {
+				kept.Links = map[string]TenantLink{}
+			}
+			kept.Links[link] = kl
 		}
+		// The values each enum has once the layer's values are in.
+		valuesOf := func(prop string) []string {
+			p, ok := ot.Properties[prop]
+			if !ok {
+				p = kept.Properties[prop]
+			}
+			return appendNew(p.Values, kept.Values[prop])
+		}
+		variants := valuesOf(ot.VariantBy)
+		for _, prop := range sortedKeys(layer.ValueInfo) {
+			p, ok := ot.Properties[prop]
+			if !ok {
+				p, ok = kept.Properties[prop]
+			}
+			if !ok || p.Type != Enum {
+				fail("%s.value_info.%s: isn't one of its enum properties", name, prop)
+				continue
+			}
+			for _, e := range layer.ValueInfo[prop] {
+				n := len(problems)
+				where := name + ".value_info." + prop + variantNote(e.Variant)
+				if !slices.Contains(valuesOf(prop), e.Value) {
+					fail("%s: %q isn't one of its values", where, e.Value)
+				}
+				switch {
+				case e.Variant == "":
+				case ot.VariantBy == "":
+					fail("%s: names a variant, but %s has no variant_by", where, name)
+				case !slices.Contains(variants, e.Variant):
+					fail("%s: variant %q isn't one of %s.%s's values", where, e.Variant, name, ot.VariantBy)
+				}
+				if utf8.RuneCountInString(e.Label) > maxLabel || utf8.RuneCountInString(e.LabelZh) > maxLabel {
+					fail("%s: %q has a label longer than %d characters", where, e.Value, maxLabel)
+				}
+				if len(problems) == n {
+					if kept.ValueInfo == nil {
+						kept.ValueInfo = map[string][]ValueInfo{}
+					}
+					kept.ValueInfo[prop] = append(kept.ValueInfo[prop], e)
+				}
+			}
+		}
+		// Transitions last, against what was kept of values and value_info.
+		scoped := core
+		scoped.Tenant = Tenant{ObjectTypes: map[string]TenantType{name: kept}}
+		for _, prop := range sortedKeys(layer.Transitions) {
+			taken := map[string]bool{}
+			for _, tr := range ot.Transitions[prop] {
+				taken[tr.Variant+"\x00"+tr.ID] = true
+			}
+			for _, tr := range layer.Transitions[prop] {
+				n := len(problems)
+				checkTransition(fail, name, prop, tr, ot, valuesOf(prop), variants, func(variant string, values []string) []string {
+					return scoped.VariantValues(name, prop, variant, values)
+				})
+				if taken[tr.Variant+"\x00"+tr.ID] {
+					fail("%s.transitions.%s: %q is declared twice", name, prop, tr.ID)
+				}
+				if len(problems) == n {
+					taken[tr.Variant+"\x00"+tr.ID] = true
+					if kept.Transitions == nil {
+						kept.Transitions = map[string][]Transition{}
+					}
+					kept.Transitions[prop] = append(kept.Transitions[prop], tr)
+				}
+			}
+		}
+		if out.ObjectTypes == nil {
+			out.ObjectTypes = map[string]TenantType{}
+		}
+		out.ObjectTypes[name] = kept
 	}
-	for name, layer := range t.ActionTypes {
+	for _, name := range sortedKeys(t.ActionTypes) {
+		layer := t.ActionTypes[name]
 		a, ok := core.ActionTypes[name]
 		if !ok {
 			fail("action_types.%s: declares an action type; a tenant layer adds none", name)
 			continue
 		}
-		for param := range layer.Values {
+		kept := TenantAction{Values: map[string][]string{}}
+		for _, param := range sortedKeys(layer.Values) {
 			p, ok := a.Params[param]
 			switch {
 			case !ok:
 				fail("%s.%s: adds values to a parameter that isn't declared", name, param)
 			case p.Type != Enum:
 				fail("%s.%s: adds values to a %s, not an enum", name, param, p.Type)
+			case p.Transition != "":
+				fail("%s.%s: adds values to a parameter that picks a transition", name, param)
 			case !p.Label && a.Agent != Never:
 				fail("%s.%s: adds values to a parameter that isn't \"label\": true, on a %s action", name, param, a.Agent)
+			default:
+				kept.Values[param] = layer.Values[param]
 			}
 		}
+		if out.ActionTypes == nil {
+			out.ActionTypes = map[string]TenantAction{}
+		}
+		out.ActionTypes[name] = kept
 	}
-	return joined(errs)
+	sort.Strings(problems)
+	return out, problems
+}
+
+// variantNote names a variant in a problem, such as the item type a value belongs to.
+func variantNote(variant string) string {
+	if variant == "" {
+		return ""
+	}
+	return " (" + variant + ")"
+}
+
+// maxLabel is the longest a label may be, as the schema's.
+const maxLabel = 80
+
+// checkTransition holds one transition to the contract's rules: a core enum
+// property with no sensitivity, a non-empty From and a To among the values of
+// its variant, a variant only on a type with variant_by, and agent never or
+// nothing.
+func checkTransition(fail func(string, ...any), typeName, prop string, tr Transition, ot ObjectTypeInfo, values, variants []string, ofVariant func(variant string, values []string) []string) {
+	where := typeName + ".transitions." + prop + variantNote(tr.Variant)
+	p, ok := ot.Properties[prop]
+	switch {
+	case !ok || p.Type != Enum:
+		fail("%s: %q isn't one of %s's core enum properties", where, prop, typeName)
+		return
+	case p.Sensitivity != "":
+		fail("%s: %s.%s is sensitive", where, typeName, prop)
+		return
+	}
+	if tr.ID == "" || utf8.RuneCountInString(tr.ID) > maxLabel {
+		fail("%s: a transition needs an id of 1 to %d characters", where, maxLabel)
+	}
+	if utf8.RuneCountInString(tr.Label) > maxLabel || utf8.RuneCountInString(tr.LabelZh) > maxLabel {
+		fail("%s: %q has a label longer than %d characters", where, tr.ID, maxLabel)
+	}
+	switch {
+	case tr.Variant == "":
+	case ot.VariantBy == "":
+		fail("%s: %q names a variant, but %s has no variant_by", where, tr.ID, typeName)
+	case !slices.Contains(variants, tr.Variant):
+		fail("%s: %q's variant %q isn't one of %s.%s's values", where, tr.ID, tr.Variant, typeName, ot.VariantBy)
+	}
+	if tr.Variant != "" {
+		values = ofVariant(tr.Variant, values)
+	}
+	if len(tr.From) == 0 {
+		fail("%s: %q has no from", where, tr.ID)
+	}
+	for _, v := range tr.From {
+		if !slices.Contains(values, v) {
+			fail("%s: %q's from %q isn't one of its values", where, tr.ID, v)
+		}
+	}
+	if !slices.Contains(values, tr.To) {
+		fail("%s: %q's to %q isn't one of its values", where, tr.ID, tr.To)
+	}
+	if tr.Agent != "" && tr.Agent != Never {
+		fail("%s: %q's agent is %q; a transition may only be closed to agents, with never", where, tr.ID, tr.Agent)
+	}
 }
 
 func joined(errs []string) error {

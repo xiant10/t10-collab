@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -178,7 +179,7 @@ func (r *Registry[C]) unknownAction(ctx context.Context, name string) *Error {
 	return withAllowed(Fail(http.StatusNotFound, "unknown_action", "the descriptor declares no action "+name), known)
 }
 
-func (r *Registry[C]) states(ctx context.Context, c C, objectType string, rec any) []ActionState {
+func (r *Registry[C]) states(ctx context.Context, c C, d Descriptor, objectType string, rec any) []ActionState {
 	out := []ActionState{}
 	view := r.viewOnce(ctx, c, objectType, rec)
 	for _, name := range r.actionOrder {
@@ -186,7 +187,7 @@ func (r *Registry[C]) states(ctx context.Context, c C, objectType string, rec an
 		if a.info.On != objectType {
 			continue
 		}
-		out = append(out, r.state(ctx, c, name, a, rec, view))
+		out = append(out, r.state(ctx, c, d, name, a, rec, view))
 	}
 	return out
 }
@@ -210,7 +211,7 @@ func (r *Registry[C]) viewOnce(ctx context.Context, c C, objectType string, rec 
 // then the declared When on the caller's view, then the module's Available,
 // then its Open, which leaves the action not allowed when a required
 // parameter has no open value.
-func (r *Registry[C]) state(ctx context.Context, c C, name string, a *actionEntry[C], rec any, view func() Object) ActionState {
+func (r *Registry[C]) state(ctx context.Context, c C, d Descriptor, name string, a *actionEntry[C], rec any, view func() Object) ActionState {
 	if !r.opts.Can(c, a.info.Permission) {
 		return ActionState{Action: name, Reason: "forbidden"}
 	}
@@ -230,22 +231,75 @@ func (r *Registry[C]) state(ctx context.Context, c C, name string, a *actionEntr
 		}
 	}
 	s := ActionState{Action: name, Allowed: true}
-	if a.open != nil && a.info.On != "" {
-		for param, values := range a.open(ctx, c, rec) {
-			p, ok := a.info.Params[param]
-			if !ok || p.Type != Enum {
-				continue
-			}
-			if len(values) == 0 && p.Required {
-				return ActionState{Action: name, Reason: ErrWrongState.Code}
-			}
-			if s.Open == nil {
-				s.Open = map[string][]string{}
-			}
-			s.Open[param] = nonNil(slices.Clone(values))
+	if a.info.On == "" {
+		return s
+	}
+	var moduleOpen map[string][]string
+	if a.open != nil {
+		moduleOpen = a.open(ctx, c, rec)
+	}
+	for _, param := range sortedKeys(a.info.Params) {
+		p := a.info.Params[param]
+		if p.Type != Enum {
+			continue
 		}
+		var values []string
+		closedToAgents := false
+		if p.Transition != "" {
+			values, closedToAgents = r.openTransitions(ctx, d, a.info.On, p.Transition, view(), moduleOpen, param)
+		} else if v, ok := moduleOpen[param]; ok {
+			values = v
+		} else {
+			continue
+		}
+		if len(values) == 0 && p.Required {
+			if closedToAgents {
+				return ActionState{Action: name, Reason: ErrNotAllowedForAgent.Code}
+			}
+			return ActionState{Action: name, Reason: ErrWrongState.Code}
+		}
+		if s.Open == nil {
+			s.Open = map[string][]string{}
+		}
+		s.Open[param] = nonNil(slices.Clone(values))
 	}
 	return s
+}
+
+// openTransitions are the IDs of a property's transitions open on an object:
+// its variant's, whose From holds the value the caller sees, narrowed to the
+// module's Open for the parameter when it answers one. For an agent, those
+// closed to agents are left out, and closedToAgents says some were.
+func (r *Registry[C]) openTransitions(ctx context.Context, d Descriptor, objectType, property string, o Object, moduleOpen map[string][]string, param string) (open []string, closedToAgents bool) {
+	open = []string{}
+	value, seen := o.Properties[property].(string)
+	if !seen {
+		// A caller who can't see the property is offered no transition of it.
+		return open, false
+	}
+	variant, _ := o.Properties[d.ObjectTypes[objectType].VariantBy].(string)
+	narrowed, narrows := moduleOpen[param]
+	for _, t := range d.TransitionsFrom(objectType, property, variant, value) {
+		if narrows && !slices.Contains(narrowed, t.ID) || slices.Contains(open, t.ID) {
+			continue
+		}
+		if t.Agent == Never && IsAgent(ctx) {
+			closedToAgents = true
+			continue
+		}
+		open = append(open, t.ID)
+	}
+	return open, closedToAgents
+}
+
+// transitionOf is the transition an ID names for an object's variant.
+func transitionOf(d Descriptor, objectType, property, variant, id string) (Transition, bool) {
+	for _, t := range d.Transitions(objectType)[property] {
+		if t.ID == id && (t.Variant == "" || t.Variant == variant) {
+			return t, true
+		}
+	}
+	return Transition{}, false
 }
 
 // maskTitle is a title as an agent sees it: masked when its property is sensitive,
@@ -292,7 +346,7 @@ func (r *Registry[C]) answer(ctx context.Context, c C, d Descriptor, objectType 
 		props = mask(props, all)
 		title = maskTitle(title, all[t.info.Title])
 	}
-	return ObjectAnswer{Ref: r.ref(objectType, o.ID), Type: objectType, Title: title, Revision: o.Revision, Properties: props, Actions: r.states(ctx, c, objectType, rec)}
+	return ObjectAnswer{Ref: r.ref(objectType, o.ID), Type: objectType, Title: title, Revision: o.Revision, Properties: props, Actions: r.states(ctx, c, d, objectType, rec)}
 }
 
 // dropOtherVariants leaves out the properties of variants the object isn't.
@@ -681,7 +735,7 @@ func (r *Registry[C]) Resolve(ctx context.Context, c C, refs []string) ([]Resolv
 		if IsAgent(ctx) {
 			o.Title = maskTitle(o.Title, d.Properties(objectType)[t.info.Title])
 		}
-		out = append(out, Resolved{Ref: ref, Type: objectType, Title: o.Title, Actions: r.states(ctx, c, objectType, rec)})
+		out = append(out, Resolved{Ref: ref, Type: objectType, Title: o.Title, Actions: r.states(ctx, c, d, objectType, rec)})
 	}
 	return out, nil
 }
@@ -693,6 +747,10 @@ type prepared[C any] struct {
 	view    Object
 	current int64
 	params  map[string]any
+	// transition is the one its transition parameter picked, which apply
+	// must leave its property at.
+	transition         *Transition
+	transitionProperty string
 }
 
 // prepare checks an action as validate and apply do. A refusal of the whole
@@ -725,13 +783,13 @@ func (r *Registry[C]) prepare(ctx context.Context, c C, name string, req ActionR
 		current := p.current
 		return p, []FieldError{{Code: ErrStaleRevision.Code, Revision: &current}}, nil
 	}
-	s := r.state(ctx, c, name, a, p.rec, func() Object { return p.view })
-	if !s.Allowed {
-		return p, []FieldError{{Code: s.Reason, Needs: s.Needs}}, nil
-	}
 	d, e := r.describe(ctx, c)
 	if e != nil {
 		return nil, nil, e
+	}
+	s := r.state(ctx, c, d, name, a, p.rec, func() Object { return p.view })
+	if !s.Allowed {
+		return p, []FieldError{{Code: s.Reason, Needs: s.Needs}}, nil
 	}
 	declared := d.Params(name)
 	params, errs := decodeParams(req.Params, declared)
@@ -739,6 +797,21 @@ func (r *Registry[C]) prepare(ctx context.Context, c C, name string, req ActionR
 	if a.info.On != "" {
 		variantBy := r.types[a.info.On].info.VariantBy
 		variant, _ := p.view.Properties[variantBy].(string)
+		for _, param := range sortedKeys(a.info.Params) {
+			prop := a.info.Params[param].Transition
+			id, ok := params[param].(string)
+			if prop == "" || !ok {
+				continue
+			}
+			t, found := transitionOf(d, a.info.On, prop, variant, id)
+			if found && t.Agent == Never && IsAgent(ctx) {
+				// Closed to agents, whatever the action's tier.
+				return nil, nil, ErrNotAllowedForAgent
+			}
+			if found {
+				p.transition, p.transitionProperty = &t, prop
+			}
+		}
 		for i, f := range errs {
 			if f.Code != "not_allowed" {
 				continue
@@ -828,6 +901,13 @@ func (r *Registry[C]) Apply(ctx context.Context, c C, name string, req ActionReq
 		return ApplyAnswer{}, e
 	}
 	if len(errs) > 0 {
+		// A retry that looked for its key before the first request claimed it
+		// sees the revision that request just changed: it answers as a replay.
+		if keyed && errs[0].Code == ErrStaleRevision.Code {
+			if kept, found, err := r.opts.Undo.GetReplay(ctx, who.Tenant, who.User, replayScope, in.IdempotencyKey); err == nil && found {
+				return r.replay(ctx, c, name, req, kept)
+			}
+		}
 		return ApplyAnswer{}, refusal(errs)
 	}
 	in.Params, in.Revision = p.params, req.Revision
@@ -857,6 +937,15 @@ func (r *Registry[C]) Apply(ctx context.Context, c C, name string, req ActionReq
 		res.Type = a.info.On
 	}
 	out := ApplyAnswer{Object: r.changed(ctx, c, res.Type, res.ID)}
+	// A transition leaves its property at its To. The change is made, so this
+	// detects a module's bug rather than guarding against it.
+	if t := p.transition; t != nil && out.Object != nil && res.Type == a.info.On {
+		if got, ok := out.Object.Properties[p.transitionProperty]; ok && got != t.To {
+			problem := fmt.Sprintf("%s: transition %q left %s at %v, not %q", name, t.ID, p.transitionProperty, got, t.To)
+			r.report(ctx, who.Tenant, []string{problem})
+			return ApplyAnswer{}, Fail(http.StatusInternalServerError, "transition_not_held", problem)
+		}
+	}
 	if a.info.Undo {
 		payload, err := json.Marshal(res.Undo)
 		if err != nil {

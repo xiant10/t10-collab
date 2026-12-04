@@ -119,9 +119,9 @@ func (o *Ontology) declareActions() {
 
 	onto.AddAction(o.reg, onto.ActionType[policy.Caller, item]{
 		Name: "work_item.move", On: "work_item", Label: "Move", LabelZh: "推进",
-		Description: "Take one of the steps a module's item type allows from the item's state, such as answering a help request. The item's actions name the steps open to the user now, as open.move.",
+		Description: "Take one of the steps a module's item type allows from the item's state, such as answering a help request. Its type's steps are work_item's transitions of state in work_describe; the item's actions name the ones open to the user now, as open.move.",
 		Params: map[string]onto.Param{
-			"move": {Type: onto.Enum, Name: "Step", NameZh: "步骤", Required: true, Label: true,
+			"move": {Type: onto.Enum, Name: "Step", NameZh: "步骤", Required: true, Transition: "state",
 				Description: "One of the steps open on the item now, from open.move in its actions."},
 			"note": {Type: onto.Text, Name: "Note", NameZh: "备注"},
 		},
@@ -134,9 +134,10 @@ func (o *Ontology) declareActions() {
 			}
 			return ""
 		},
-		// The steps its type allows from its state that the caller's relation
-		// may take, from the type the row already holds. The library lists them
-		// and refuses any other, and none open leaves the move not allowed.
+		// The steps the caller's relation may take, from the type the row
+		// already holds: the library narrows the transitions open from the
+		// item's state to them, lists them, refuses any other, and leaves the
+		// move not allowed with none.
 		Open: func(_ context.Context, _ policy.Caller, r item) map[string][]string {
 			steps := []string{}
 			for _, m := range workitems.Moves(r.t, r.Item, r.Relation) {

@@ -1,12 +1,16 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"t10-collab/internal/types"
 )
 
 // TestOntologyConformance runs the workspace's ontology suite, vendored in
@@ -37,6 +41,26 @@ func TestOntologyConformance(t *testing.T) {
 	// A typed item, whose move lists its open steps.
 	h.types()
 	h.ask("ada")
+	// A step closed to assistants, open to ada.
+	if got, code := h.pushType("t10-property", approval); got != http.StatusOK {
+		t.Fatalf("push approval = %d %s", got, code)
+	}
+	h.typed("ada", map[string]any{"type": "property.approval", "subject": "property:complaint:c1"})
+	// Globex's version of a type, stored before pushes were checked, breaks a layer rule.
+	long := with(presales, map[string]any{"label": "Presales"})
+	states := map[string]any{}
+	for k, v := range presales["states"].(map[string]any) {
+		states[k] = v
+	}
+	states["draft"] = map[string]any{"phase": "todo", "label": strings.Repeat("长", 90)}
+	long["states"] = states
+	def, err := types.Parse([]byte(mustJSON(t, long)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.server.Types.PutTenant(context.Background(), "t10-sales", globex, def); err != nil {
+		t.Fatal(err)
+	}
 
 	config := map[string]any{
 		"tokens":      map[string]string{"in_scope": acme + "/ada", "out_of_scope": acme + "/bob", "agent": "agent-assistant", "agent_read_only": "agent-read", "agent_apply": "agent-apply"},
@@ -48,6 +72,7 @@ func TestOntologyConformance(t *testing.T) {
 		"idempotent":  map[string]any{"action": "work_item.create", "params": map[string]any{"title": "Once"}},
 		"auto_apply":  map[string]any{"action": "work_item.edit", "object": ref(visible), "params": map[string]any{"priority": "low"}},
 		// The task just made is the newest, and a send puts someone else on it.
+		"partial": map[string]any{"token": globex + "/gus", "type": "work_item"},
 		"undo": map[string]any{"action": "work_item.create", "params": map[string]any{"title": "Undo me"},
 			"dependent": map[string]any{"action": "work_item.send", "object": "$newest:work_item", "params": map[string]any{"to": "auth:user:bob"}}},
 	}

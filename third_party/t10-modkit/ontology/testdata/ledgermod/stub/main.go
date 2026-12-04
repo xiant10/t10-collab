@@ -38,7 +38,8 @@ var breaks = []string{"scope", "paging", "hidden", "unknown-type", "resolve", "d
 	"agent-applies", "agent-apply", "agent-apply-never", "done-list", "done-owner", "done-delegated",
 	"total", "agent-links", "agent-lean", "withdraw-owner",
 	"expected", "allowed-values", "unknown-param", "stale-revision", "open", "when", "when-check", "value-info", "unknown-names",
-	"tool-details", "tool-leak"}
+	"tool-details", "tool-leak",
+	"transition-open", "transition-to", "transition-agent", "transition-label", "label-effect", "partial"}
 
 type order struct {
 	ID, Building, State, Summary string
@@ -56,8 +57,16 @@ func main() {
 	is := func(name string) bool { return *broken == name }
 
 	m := ledgermod.New(time.Now)
-	m.SetPack("t1", ledgermod.Pack{Version: 3, Stages: []string{"线索", "商机", "在跟"}, StageLabels: map[string]string{"线索": "Lead", "商机": "Opportunity", "在跟": "Following up"}, Roles: []string{"决策人"}, Kinds: []string{"拜访", "情报收集"},
-		Fields: []ledgermod.Field{{Key: "F", Name: "Family", NameZh: "家庭", Sensitive: true}}})
+	if err := m.SetPack("t1", ledgermod.Pack{Version: 3, Stages: []string{"线索", "商机", "在跟"}, StageLabels: map[string]string{"线索": "Lead", "商机": "Opportunity", "在跟": "Following up"},
+		PeopleOnly: []string{"在跟"}, Roles: []string{"决策人"}, Kinds: []string{"拜访", "情报收集"},
+		Fields: []ledgermod.Field{{Key: "F", Name: "Family", NameZh: "家庭", Sensitive: true}}}); err != nil {
+		log.Fatal(err)
+	}
+	// Tenant t2's pack breaks a rule (a person field under a core property's
+	// name), stored before packs were checked: it's served partially.
+	m.LoadPack("t2", ledgermod.Pack{Version: 1, Stages: []string{"open", "won"}, Kinds: []string{"call"},
+		Fields: []ledgermod.Field{{Key: "name", Name: "Name again"}, {Key: "hobby", Name: "Hobby"}}})
+	m.AddStakeholder(ledgermod.Rep("t2", "rep9"), m.AddAccount(ledgermod.Rep("t2", "rep9"), "Other Works"), "Li", "13900000000", map[string]string{"hobby": "chess"})
 	rep := ledgermod.Rep("t1", "rep1")
 	account := m.AddAccount(rep, "Example Works")
 	m.AddDeal(rep, account, "Line 2 upgrade", 1_000_00, "")
@@ -151,6 +160,19 @@ func main() {
 		},
 		Apply: func(_ context.Context, _ ledgermod.Caller, o *order, _ ontology.Input) (ontology.Result, error) {
 			o.State = "processing"
+			o.Revision++
+			return ontology.Result{ID: o.ID}, nil
+		},
+	})
+	// A label names the kind of a note and never changes the order's state,
+	// unless -break label-effect makes one of them do.
+	ontology.AddAction(m.Registry, ontology.ActionType[ledgermod.Caller, *order]{
+		Name: "work_order.tag", Label: "Tag", LabelZh: "标记", On: "work_order", Permission: "sales:deal.update", Agent: ontology.Propose,
+		Params: map[string]ontology.Param{"tag": {Type: ontology.Enum, Values: []string{"urgent", "routine"}, Required: true, Label: true}},
+		Apply: func(_ context.Context, _ ledgermod.Caller, o *order, in ontology.Input) (ontology.Result, error) {
+			if is("label-effect") && in.Params["tag"] == "routine" {
+				o.State = "completed"
+			}
 			o.Revision++
 			return ontology.Result{ID: o.ID}, nil
 		},
@@ -249,6 +271,27 @@ func breaking(rule string, next http.Handler) http.Handler {
 				if v["error"] == "unknown_type" || v["error"] == "unknown_action" || v["error"] == "invalid_request" {
 					edit(func() { delete(v, "allowed") })
 				}
+			case "partial":
+				if path == "/v1/ontology" && strings.Contains(r.Header.Get("Authorization"), ":t2:") {
+					// A broken layer fails the tenant, as before layers were served partially.
+					status, body = 500, []byte(`{"error":"unavailable"}`)
+				}
+			case "transition-open", "transition-to":
+				if strings.HasPrefix(path, "/v1/objects/deal/") && (rule == "transition-open" || r.Method == "GET") {
+					edit(func() {
+						if rule == "transition-to" {
+							// The stage never moves.
+							v["properties"].(map[string]any)["stage"] = "线索"
+							return
+						}
+						walk(v, func(m map[string]any) {
+							if open, ok := m["open"].(map[string]any); ok && open["to"] != nil {
+								// It offers every step, from any stage.
+								open["to"] = []any{"商机", "在跟"}
+							}
+						})
+					})
+				}
 			case "open", "when":
 				if strings.HasPrefix(path, "/v1/objects/") {
 					edit(func() {
@@ -311,6 +354,8 @@ func breaking(rule string, next http.Handler) http.Handler {
 				case "when-check":
 					// A when on a sensitive property.
 					actions["stakeholder.brief"].(map[string]any)["when"] = map[string]any{"property": "phone", "in": []any{"x"}}
+				case "transition-label":
+					actions["deal.set_stage"].(map[string]any)["params"].(map[string]any)["to"].(map[string]any)["label"] = true
 				case "value-info":
 					deal := v["tenant"].(map[string]any)["object_types"].(map[string]any)["deal"].(map[string]any)
 					deal["value_info"].(map[string]any)["stage"].([]any)[0].(map[string]any)["value"] = "conformance-nothing"
@@ -434,6 +479,16 @@ func tools(reg *ontology.Registry[ledgermod.Caller], rule string) http.Handler {
 			delete(args, "type")
 			body, _ := json.Marshal(args)
 			result = asData(reg.Search(ctx, c, objectType, body))
+		case rule == "transition-agent" && t.Name == "sales_propose":
+			// It drafts as if for the person, so a step closed to agents goes through.
+			var a struct {
+				Action string          `json:"action"`
+				Object string          `json:"object"`
+				Params json.RawMessage `json:"params"`
+			}
+			_ = json.Unmarshal(msg.Params.Arguments, &a)
+			p, _, err := reg.Propose(ctx, c, "conformance", a.Action, ontology.ActionRequest{Object: a.Object, Params: a.Params})
+			result = asData(map[string]any{"proposal": p.ID}, err)
 		case rule == "withdraw-owner" && t.Name == "sales_withdraw" && len(args["undo_id"]) > 0:
 			// It undoes whatever the person could undo, not only what an agent applied.
 			var id string

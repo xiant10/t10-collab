@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -58,6 +59,11 @@ type Options[C any] struct {
 	Titles func(ctx context.Context, c C, refs []string) map[string]string
 	// Now is the clock, time.Now by default.
 	Now func() time.Time
+	// Report, optional, receives what was left out of a tenant's layer because
+	// it broke a rule, and a transition an action didn't hold to, for the
+	// module to log with the tenant. A layer's problems are reported once per
+	// tenant and revision.
+	Report func(ctx context.Context, tenant string, problems []string)
 }
 
 // Registry is one module's ontology.
@@ -68,6 +74,7 @@ type Registry[C any] struct {
 	actionOrder []string
 	events      map[string]Event
 	errs        []string
+	reported    sync.Map // tenant and layer revision, once reported
 }
 
 // New starts a registry. Declare types and actions with AddObject and AddAction,
@@ -120,6 +127,9 @@ type ObjectType[C, R any] struct {
 	// object carries (see Property.Variant).
 	TextSearch []string
 	VariantBy  string
+	// Transitions declare a fixed lifecycle of its enum properties, by
+	// property, which an action's transition parameter picks from.
+	Transitions map[string][]Transition
 
 	// Search answers up to q.Limit+1 records in q.Sort's order after q.After,
 	// with the caller's scope applied before sorting and paging. It may refuse
@@ -275,7 +285,7 @@ func AddObject[C, R any](reg *Registry[C], t ObjectType[C, R]) {
 	e := &objectEntry[C]{
 		info: ObjectTypeInfo{Label: t.Label, LabelZh: t.LabelZh, Description: t.Description, Title: t.Title,
 			Implements: nonNil(t.Implements), Properties: nonNilMap(t.Properties), Links: nonNilMap(t.Links),
-			TextSearch: t.TextSearch, VariantBy: t.VariantBy},
+			TextSearch: t.TextSearch, VariantBy: t.VariantBy, Transitions: t.Transitions},
 		defaultSort: t.DefaultSort,
 		count:       t.Count,
 		record:      fmt.Sprintf("%T", *new(R)),
@@ -408,8 +418,10 @@ func (r *Registry[C]) Check() error {
 	return fmt.Errorf("ontology %s: %s", r.opts.Module, strings.Join(errs, "; "))
 }
 
-// Describe is the descriptor for the caller's tenant: the core and its layer,
-// which is refused when it does more than add.
+// Describe is the descriptor for the caller's tenant: the core and its layer.
+// A layer that breaks a rule is served without the broken parts, marked
+// Partial, and its problems reported. An error from the module's Tenant
+// function still fails the call.
 func (r *Registry[C]) Describe(ctx context.Context, c C) (Descriptor, error) {
 	d := r.Core()
 	if r.opts.Tenant == nil {
@@ -419,11 +431,22 @@ func (r *Registry[C]) Describe(ctx context.Context, c C) (Descriptor, error) {
 	if err != nil {
 		return Descriptor{}, err
 	}
-	if err := CheckTenant(d, t); err != nil {
-		return Descriptor{}, fmt.Errorf("tenant layer refused: %w", err)
+	sanitized, problems := SanitizeTenant(d, t)
+	if len(problems) > 0 {
+		sanitized.Partial = true
+		tenant := r.opts.Who(c).Tenant
+		if _, seen := r.reported.LoadOrStore(fmt.Sprintf("%s\x00%d", tenant, t.Revision), true); !seen {
+			r.report(ctx, tenant, problems)
+		}
 	}
-	d.Tenant = t
+	d.Tenant = sanitized
 	return d, nil
+}
+
+func (r *Registry[C]) report(ctx context.Context, tenant string, problems []string) {
+	if r.opts.Report != nil {
+		r.opts.Report(ctx, tenant, problems)
+	}
 }
 
 func nonNil[T any](s []T) []T {
