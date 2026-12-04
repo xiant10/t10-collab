@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	onto "github.com/xiant10/t10-modkit/ontology"
+	"github.com/xiant10/t10-modkit/ontology/search"
 
 	"t10-collab/internal/policy"
 	"t10-collab/internal/types"
@@ -94,30 +95,25 @@ func (o *Ontology) declareItems() {
 			if err != nil {
 				return nil, err
 			}
-			a := &args{first: workitems.FirstArg}
-			filter, err := where(q.Filter, cols, a)
+			a := &search.Args{First: workitems.FirstArg}
+			sql, err := search.Compile(q, cols, "i.id", a)
 			if err != nil {
 				return nil, err
 			}
-			match := text(q, cols, a)
-			orderBy, after, err := order(q.Sort, q.After, cols, a)
-			if err != nil {
-				return nil, err
-			}
-			return o.items(ctx, c, workitems.Query{Where: filter + " AND " + match + " AND " + after, Args: a.values, Order: orderBy, Limit: q.Limit + 1})
+			return o.items(ctx, c, workitems.Query{Where: sql.Where, Args: a.Values, Order: sql.OrderBy, Limit: q.Limit + 1})
 		},
 		Count: func(ctx context.Context, c policy.Caller, q onto.Query, limit int) (int, error) {
 			cols, err := o.itemColumns(ctx, c)
 			if err != nil {
 				return 0, err
 			}
-			a := &args{first: workitems.FirstArg}
-			filter, err := where(q.Filter, cols, a)
+			a := &search.Args{First: workitems.FirstArg}
+			filter, err := search.Where(q.Filter, cols, a)
 			if err != nil {
 				return 0, err
 			}
-			match := text(q, cols, a)
-			return o.d.Items.Count(ctx, c, workitems.Query{Where: filter + " AND " + match, Args: a.values}, limit)
+			match := search.Text(q, cols, a)
+			return o.d.Items.Count(ctx, c, workitems.Query{Where: filter + " AND " + match, Args: a.Values}, limit)
 		},
 		Get: func(ctx context.Context, c policy.Caller, id string) (item, error) {
 			found, err := o.items(ctx, c, workitems.Query{Where: fmt.Sprintf("i.id = $%d", workitems.FirstArg), Args: []any{id}, Order: "i.id", Limit: 1})
@@ -190,27 +186,26 @@ func (o *Ontology) items(ctx context.Context, c policy.Caller, q workitems.Query
 
 // itemColumns are the properties a search may filter and sort on, with the
 // tenant's type fields.
-func (o *Ontology) itemColumns(ctx context.Context, c policy.Caller) (map[string]column, error) {
-	cols := map[string]column{
-		"title":          {expr: "i.title", kind: onto.String},
-		"description":    {expr: "i.description", kind: onto.Text, unsorted: true},
-		"status":         {expr: "i.status", kind: onto.Enum},
-		"priority":       {expr: "i.priority", kind: onto.Enum},
-		"deadline":       {expr: "i.due_at", sort: "COALESCE(i.due_at, 'infinity')", null: "'infinity'::timestamptz", kind: onto.Timestamp},
-		"type":           {expr: "i.type", kind: onto.Enum},
-		"state":          {expr: "i.state", sort: "COALESCE(i.state, '')", null: "''", kind: onto.Enum},
-		"work_group":     {expr: "('collab:work_group:' || i.work_group_id)", sort: "COALESCE(i.work_group_id, '')", null: "''", kind: onto.Ref, unsorted: true},
-		"subject":        {expr: "i.subject_ref", sort: "COALESCE(i.subject_ref, '')", null: "''", kind: onto.String},
-		"about":          {expr: "i.subject_ref", kind: onto.Ref, unsorted: true},
-		"creator":        {expr: "('auth:user:' || i.creator_id)", kind: onto.Ref, unsorted: true},
-		"relation":       {expr: "relation", kind: onto.Enum},
-		"pending_offers": {expr: "pending_offers", kind: onto.Integer},
-		"comment_count":  {expr: "comment_count", kind: onto.Integer},
-		"overdue":        {expr: "(i.status IN ('todo', 'doing') AND i.due_at IS NOT NULL AND i.due_at < now())", kind: onto.Boolean, unsorted: true},
-		"due_soon": {expr: "(i.status IN ('todo', 'doing') AND i.due_at >= now() AND i.due_at < now() + interval '24 hours')",
-			kind: onto.Boolean, unsorted: true},
-		"created_at": {expr: "i.created_at", kind: onto.Timestamp},
-		"updated_at": {expr: "i.updated_at", kind: onto.Timestamp},
+func (o *Ontology) itemColumns(ctx context.Context, c policy.Caller) (search.Columns, error) {
+	cols := search.Columns{
+		"title":          {Expr: "i.title"},
+		"description":    {Expr: "i.description", Unsorted: true},
+		"status":         {Expr: "i.status"},
+		"priority":       {Expr: "i.priority"},
+		"deadline":       {Expr: "i.due_at", Sort: "COALESCE(i.due_at, 'infinity')", Null: "'infinity'::timestamptz"},
+		"type":           {Expr: "i.type"},
+		"state":          {Expr: "i.state", Sort: "COALESCE(i.state, '')", Null: "''"},
+		"work_group":     {Expr: "('collab:work_group:' || i.work_group_id)", Sort: "COALESCE(i.work_group_id, '')", Null: "''", Unsorted: true},
+		"subject":        {Expr: "i.subject_ref", Sort: "COALESCE(i.subject_ref, '')", Null: "''"},
+		"about":          {Expr: "i.subject_ref", Unsorted: true},
+		"creator":        {Expr: "('auth:user:' || i.creator_id)", Unsorted: true},
+		"relation":       {Expr: "relation"},
+		"pending_offers": {Expr: "pending_offers"},
+		"comment_count":  {Expr: "comment_count"},
+		"overdue":        {Expr: "(i.status IN ('todo', 'doing') AND i.due_at IS NOT NULL AND i.due_at < now())", Unsorted: true},
+		"due_soon":       {Expr: "(i.status IN ('todo', 'doing') AND i.due_at >= now() AND i.due_at < now() + interval '24 hours')", Unsorted: true},
+		"created_at":     {Expr: "i.created_at"},
+		"updated_at":     {Expr: "i.updated_at"},
 	}
 	all, err := o.d.Types.List(ctx, c.TenantID)
 	if err != nil {
@@ -219,19 +214,19 @@ func (o *Ontology) itemColumns(ctx context.Context, c policy.Caller) (map[string
 	for _, t := range all {
 		for key, f := range t.Fields.Properties {
 			value := fmt.Sprintf("(CASE WHEN i.type = %s THEN i.fields -> %s END)", quote(t.ID), quote(key))
-			col := column{kind: fieldKind(f)}
-			switch col.kind {
+			var col search.Column
+			switch fieldKind(f) {
 			case onto.Integer, onto.Decimal:
-				col.expr = fmt.Sprintf("(CASE WHEN jsonb_typeof(%s) = 'number' THEN (%[1]s #>> '{}')::numeric END)", value)
-				col.cast = "::numeric"
+				col.Expr = fmt.Sprintf("(CASE WHEN jsonb_typeof(%s) = 'number' THEN (%[1]s #>> '{}')::numeric END)", value)
+				col.Cast = "::numeric"
 			case onto.Boolean:
-				col.expr = fmt.Sprintf("(CASE WHEN jsonb_typeof(%s) = 'boolean' THEN (%[1]s)::boolean END)", value)
-				col.unsorted = true
+				col.Expr = fmt.Sprintf("(CASE WHEN jsonb_typeof(%s) = 'boolean' THEN (%[1]s)::boolean END)", value)
+				col.Unsorted = true
 			default:
-				col.expr = fmt.Sprintf("(%s #>> '{}')", value)
+				col.Expr = fmt.Sprintf("(%s #>> '{}')", value)
 			}
 			// Items of other types have no value, so a sort can't page past them.
-			col.unsorted = true
+			col.Unsorted = true
 			cols[fieldProperty(t.ID, key)] = col
 		}
 	}
@@ -322,11 +317,11 @@ type list struct {
 }
 
 func (o *Ontology) declareLists() {
-	cols := map[string]column{
-		"name":       {expr: "i.name", kind: onto.String},
-		"archived":   {expr: "(i.archived_at IS NOT NULL)", kind: onto.Boolean, unsorted: true},
-		"role":       {expr: "i.role", kind: onto.Enum},
-		"created_at": {expr: "i.created_at", kind: onto.Timestamp},
+	cols := search.Columns{
+		"name":       {Expr: "i.name"},
+		"archived":   {Expr: "(i.archived_at IS NOT NULL)", Unsorted: true},
+		"role":       {Expr: "i.role"},
+		"created_at": {Expr: "i.created_at"},
 	}
 	onto.AddObject(o.reg, onto.ObjectType[policy.Caller, list]{
 		Name: "work_group", Label: "Work group", LabelZh: "工作小组", Title: "name",
@@ -345,17 +340,12 @@ func (o *Ontology) declareLists() {
 		DefaultSort: onto.Sort{Property: "name"},
 		TextSearch:  []string{"name"},
 		Search: func(ctx context.Context, c policy.Caller, q onto.Query) ([]list, error) {
-			a := &args{first: 4}
-			filter, err := where(q.Filter, cols, a)
+			a := &search.Args{First: 4}
+			sql, err := search.Compile(q, cols, "i.id", a)
 			if err != nil {
 				return nil, err
 			}
-			match := text(q, cols, a)
-			orderBy, after, err := order(q.Sort, q.After, cols, a)
-			if err != nil {
-				return nil, err
-			}
-			return o.lists(ctx, c, filter+" AND "+match+" AND "+after, orderBy, q.Limit+1, a.values...)
+			return o.lists(ctx, c, sql.Where, sql.OrderBy, q.Limit+1, a.Values...)
 		},
 		Get: func(ctx context.Context, c policy.Caller, id string) (list, error) {
 			found, err := o.lists(ctx, c, "i.id = $4", "i.id", 1, id)
@@ -425,11 +415,11 @@ type comment struct {
 }
 
 func (o *Ontology) declareComments() {
-	cols := map[string]column{
-		"body":       {expr: "i.body", kind: onto.Text, unsorted: true},
-		"author":     {expr: "('auth:user:' || i.author_id)", kind: onto.Ref, unsorted: true},
-		"item":       {expr: "('collab:work_item:' || i.item_id)", kind: onto.Ref, unsorted: true},
-		"created_at": {expr: "i.created_at", kind: onto.Timestamp},
+	cols := search.Columns{
+		"body":       {Expr: "i.body", Unsorted: true},
+		"author":     {Expr: "('auth:user:' || i.author_id)", Unsorted: true},
+		"item":       {Expr: "('collab:work_item:' || i.item_id)", Unsorted: true},
+		"created_at": {Expr: "i.created_at"},
 	}
 	onto.AddObject(o.reg, onto.ObjectType[policy.Caller, comment]{
 		Name: "comment", Label: "Comment", LabelZh: "评论", Title: "body",
@@ -442,16 +432,12 @@ func (o *Ontology) declareComments() {
 		},
 		DefaultSort: onto.Sort{Property: "created_at", Desc: true},
 		Search: func(ctx context.Context, c policy.Caller, q onto.Query) ([]comment, error) {
-			a := &args{first: 5}
-			filter, err := where(q.Filter, cols, a)
+			a := &search.Args{First: 5}
+			sql, err := search.Compile(q, cols, "i.id", a)
 			if err != nil {
 				return nil, err
 			}
-			orderBy, after, err := order(q.Sort, q.After, cols, a)
-			if err != nil {
-				return nil, err
-			}
-			return o.comments(ctx, c, filter+" AND "+after, orderBy, q.Limit+1, a.values...)
+			return o.comments(ctx, c, sql.Where, sql.OrderBy, q.Limit+1, a.Values...)
 		},
 		Get: func(ctx context.Context, c policy.Caller, id string) (comment, error) {
 			found, err := o.comments(ctx, c, "i.id = $5", "i.id", 1, id)
@@ -496,13 +482,13 @@ type offer struct {
 var offerStates = []string{"pending", "assigned", "accepted", "declined", "withdrawn", "voided"}
 
 func (o *Ontology) declareOffers() {
-	cols := map[string]column{
-		"item":       {expr: "('collab:work_item:' || i.item_id)", kind: onto.Ref, unsorted: true},
-		"from":       {expr: "('auth:user:' || i.from_user_id)", kind: onto.Ref, unsorted: true},
-		"to":         {expr: "('auth:user:' || i.to_user_id)", kind: onto.Ref, unsorted: true},
-		"mode":       {expr: "i.mode", kind: onto.Enum},
-		"state":      {expr: "i.state", kind: onto.Enum},
-		"created_at": {expr: "i.created_at", kind: onto.Timestamp},
+	cols := search.Columns{
+		"item":       {Expr: "('collab:work_item:' || i.item_id)", Unsorted: true},
+		"from":       {Expr: "('auth:user:' || i.from_user_id)", Unsorted: true},
+		"to":         {Expr: "('auth:user:' || i.to_user_id)", Unsorted: true},
+		"mode":       {Expr: "i.mode"},
+		"state":      {Expr: "i.state"},
+		"created_at": {Expr: "i.created_at"},
 	}
 	onto.AddObject(o.reg, onto.ObjectType[policy.Caller, offer]{
 		Name: "offer", Label: "Hand-off", LabelZh: "转交", Title: "note",
@@ -521,16 +507,12 @@ func (o *Ontology) declareOffers() {
 		},
 		DefaultSort: onto.Sort{Property: "created_at", Desc: true},
 		Search: func(ctx context.Context, c policy.Caller, q onto.Query) ([]offer, error) {
-			a := &args{first: 4}
-			filter, err := where(q.Filter, cols, a)
+			a := &search.Args{First: 4}
+			sql, err := search.Compile(q, cols, "i.id", a)
 			if err != nil {
 				return nil, err
 			}
-			orderBy, after, err := order(q.Sort, q.After, cols, a)
-			if err != nil {
-				return nil, err
-			}
-			return o.offers(ctx, c, filter+" AND "+after, orderBy, q.Limit+1, a.values...)
+			return o.offers(ctx, c, sql.Where, sql.OrderBy, q.Limit+1, a.Values...)
 		},
 		Get: func(ctx context.Context, c policy.Caller, id string) (offer, error) {
 			found, err := o.offers(ctx, c, "i.id = $4", "i.id", 1, id)
@@ -571,3 +553,6 @@ func (o *Ontology) offers(ctx context.Context, c policy.Caller, filter, orderBy 
 	}
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[offer])
 }
+
+// quote is a SQL string literal, for names checked against a pattern already.
+func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
