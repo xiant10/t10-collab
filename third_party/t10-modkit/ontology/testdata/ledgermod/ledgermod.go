@@ -41,6 +41,9 @@ type Pack struct {
 	Stages  []string
 	// StageLabels are the stages' English labels, by stage.
 	StageLabels map[string]string
+	// PeopleOnly are stages a rep moves a deal into themselves: the step into
+	// one is closed to agents.
+	PeopleOnly  []string
 	Roles       []string
 	Kinds       []string
 	Fields      []Field
@@ -136,7 +139,7 @@ func NewWith(now func() time.Time, ps ontology.ProposalStore, us ontology.UndoSt
 	m := &Module{packs: map[string]Pack{}, accounts: map[string]*Account{}, stakeholders: map[string]*Stakeholder{}, deals: map[string]*Deal{},
 		keys: map[string]string{}, now: now}
 	m.Registry = ontology.New(ontology.Options[Caller]{
-		Module: "sales", Prefix: "sales", Version: 1,
+		Module: "sales", Prefix: "sales", Version: 2,
 		Restricted:   []string{"deal.set_discount"},
 		Authenticate: Authenticate,
 		Who:          func(c Caller) ontology.Who { return ontology.Who{Tenant: c.Tenant, User: c.User} },
@@ -173,8 +176,19 @@ func (m *Module) id(prefix string) string {
 	return fmt.Sprintf("%s_%04d", prefix, m.seq)
 }
 
-// SetPack publishes a tenant's pack.
-func (m *Module) SetPack(tenant string, p Pack) {
+// SetPack publishes a tenant's pack, after checking the tenant layer it would
+// make against the ontology's rules: a pack that breaks one is refused, and
+// the tenant keeps its pack.
+func (m *Module) SetPack(tenant string, p Pack) error {
+	if err := ontology.CheckTenant(m.Registry.Core(), layer(p)); err != nil {
+		return err
+	}
+	m.LoadPack(tenant, p)
+	return nil
+}
+
+// LoadPack stores a pack unchecked, as one saved before packs were checked.
+func (m *Module) LoadPack(tenant string, p Pack) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.packs[tenant] = p
@@ -274,6 +288,12 @@ func (m *Module) tenant(_ context.Context, c Caller) (ontology.Tenant, error) {
 	if !ok {
 		return ontology.Tenant{}, nil
 	}
+	return layer(p), nil
+}
+
+// layer is the tenant layer a pack makes: its stages, in order, with a
+// transition from each to the next, its roles, kinds and person fields.
+func layer(p Pack) ontology.Tenant {
 	fields := map[string]ontology.Property{}
 	for _, f := range p.Fields {
 		prop := ontology.Property{Type: ontology.Text, Name: f.Name, NameZh: f.NameZh, Description: f.Description, Variant: f.Variant}
@@ -292,16 +312,45 @@ func (m *Module) tenant(_ context.Context, c Caller) (ontology.Tenant, error) {
 	if len(stageInfo) > 0 {
 		valueInfo = map[string][]ontology.ValueInfo{"stage": stageInfo}
 	}
+	// A deal moves one stage at a time: the step into a stage is named for it.
+	var steps []ontology.Transition
+	for i := 1; i < len(p.Stages); i++ {
+		s := p.Stages[i]
+		t := ontology.Transition{ID: s, Label: p.StageLabels[s], LabelZh: s, From: []string{p.Stages[i-1]}, To: s}
+		if slices.Contains(p.PeopleOnly, s) {
+			t.Agent = ontology.Never
+		}
+		steps = append(steps, t)
+	}
+	var transitions map[string][]ontology.Transition
+	if len(steps) > 0 {
+		transitions = map[string][]ontology.Transition{"stage": steps}
+	}
 	return ontology.Tenant{
 		Revision: p.Version,
 		ObjectTypes: map[string]ontology.TenantType{
-			"deal": {Values: map[string][]string{"stage": p.Stages}, ValueInfo: valueInfo,
-				Links: map[string]ontology.TenantLink{"stakeholders": {Values: map[string][]string{"role": p.Roles}}}},
-			"record":      {Values: map[string][]string{"kind": p.Kinds}},
+			"deal": {Values: valuesOf("stage", p.Stages), ValueInfo: valueInfo, Transitions: transitions,
+				Links: map[string]ontology.TenantLink{"stakeholders": {Values: valuesOf("role", p.Roles)}}},
+			"record":      {Values: valuesOf("kind", p.Kinds)},
 			"stakeholder": {Properties: fields},
 		},
-		ActionTypes: map[string]ontology.TenantAction{"record.add": {Values: map[string][]string{"kind": p.Kinds}}},
-	}, nil
+		ActionTypes: map[string]ontology.TenantAction{"record.add": {Values: map[string][]string{"kind": nonNil(p.Kinds)}}},
+	}
+}
+
+// valuesOf is a property's values, or none when the pack has none.
+func valuesOf(property string, values []string) map[string][]string {
+	if len(values) == 0 {
+		return nil
+	}
+	return map[string][]string{property: values}
+}
+
+func nonNil(values []string) []string {
+	if values == nil {
+		return []string{}
+	}
+	return values
 }
 
 func (m *Module) pack(tenant string) Pack { return m.packs[tenant] }
@@ -883,31 +932,13 @@ func (m *Module) declareActions() {
 		Name: "deal.set_stage", Label: "Change stage", LabelZh: "推进阶段", On: "deal",
 		Description: "Move the deal to the company's next stage, citing the record that justifies it. Writes a stage record; the stage is recomputed from it.",
 		Params: map[string]ontology.Param{
-			"to":      {Type: ontology.Enum, Required: true},
+			"to":      {Type: ontology.Enum, Required: true, Transition: "stage", Description: "The step to the next stage, from open.to in the deal's actions."},
 			"because": {Type: ontology.Ref, To: "sales:record"},
 		},
 		Permission: "sales:deal.update", Agent: ontology.Propose,
-		Available: func(_ context.Context, c Caller, d *Deal) string {
-			if reason := m.own(c, d); reason != "" {
-				return reason
-			}
-			defer m.locked()()
-			stages := m.pack(d.Tenant).Stages
-			if stage, _, _, _, _ := m.derived(d); len(stages) > 0 && stage == stages[len(stages)-1] {
-				return "wrong_state"
-			}
-			return ""
-		},
-		// A deal moves one stage at a time: the pack's next stage is the one open.
-		Open: func(_ context.Context, _ Caller, d *Deal) map[string][]string {
-			defer m.locked()()
-			stages := m.pack(d.Tenant).Stages
-			stage, _, _, _, _ := m.derived(d)
-			if i := slices.Index(stages, stage); i >= 0 && i+1 < len(stages) {
-				return map[string][]string{"to": {stages[i+1]}}
-			}
-			return map[string][]string{"to": {}}
-		},
+		// The pack's transitions decide which step is open: the library offers
+		// the one from the deal's stage, and none at the last.
+		Available: func(_ context.Context, c Caller, d *Deal) string { return m.own(c, d) },
 		Apply: func(_ context.Context, c Caller, d *Deal, in ontology.Input) (ontology.Result, error) {
 			defer m.locked()()
 			if err := m.fresh(d, in.Revision); err != nil {

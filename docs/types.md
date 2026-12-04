@@ -56,7 +56,8 @@ PUT    /internal/v1/types/{type}/tenants/{tenant}   the whole type, as this tena
 DELETE /internal/v1/types/{type}/tenants/{tenant}   back to the default
 ```
 
-- A tenant version may change the type's label, state and transition labels, field titles, and what `send`, `assign` and transitions `require`, and it may add fields. Anything else answers `400 invalid_type`: states, phases, who takes a move, where a move goes, payloads, notes, the subject, the visibility profile and the departure rule are the module's promises to every tenant, and a pack can't weaken them. Collab checks this by putting the default's values back into the tenant version and comparing.
+- A tenant version may change the type's label, state and transition labels, field titles, and what `send`, `assign` and transitions `require`, and it may add fields. Anything else answers `400 invalid_type`: states, phases, who takes a move, where a move goes, whether a move is closed to assistants, payloads, notes, the subject, the visibility profile and the departure rule are the module's promises to every tenant, and a pack can't weaken them.
+- A type, or a tenant's version of one, whose part of the ontology's tenant layer would break one of its rules, such as a state or step label over 80 characters, is refused too, with the rules in the message. One stored before this check is left out of the layer, which is then `partial`, and the log names the tenant, the type and the rule; the tenant's other types keep working. Collab checks this by putting the default's values back into the tenant version and comparing.
 - It tailors one default version and carries that `version`. Push the default first (`409 type_default_missing`). Once a newer default is pushed, the tenant falls back to it until the module pushes the tenant's version for it, so a tailoring never reshapes a lifecycle it wasn't written for. A module pushes its defaults, then its tenant versions, at start.
 - `GET /v1/types` and every check on an item use the tenant's version while it applies.
 
@@ -99,10 +100,10 @@ A type with `states` gives its items a lifecycle. Each state has a `phase`, one 
   - `accept`, `decline` and `withdraw` move only an item still in the state `send` moved it to, unless they name `from`. `decline` may require a note.
   - `withdraw` covers every unanswered end: withdrawn, voided because the recipient left, or expired. An offer ended because the item closed or was deleted doesn't apply it.
   - The state moves before ownership does, so the offers an accept ends find the item already past them.
-- **Transitions** are the other moves. `by` is one or more of `creator`, `owner`, `collaborator`, `recipient`, `work_group_member`: relations `policy` already computes. `requires` names fields that must be filled, or payload keys that must be given. `payload` allows `reply` (text, up to 10,000 characters) and `links` (up to 20 `{url, title}`, https only), stored on the move's event as its result. `note: required` needs a note.
+- **Transitions** are the other moves. `by` is one or more of `creator`, `owner`, `collaborator`, `recipient`, `work_group_member`: relations `policy` already computes. `requires` names fields that must be filled, or payload keys that must be given. `payload` allows `reply` (text, up to 10,000 characters) and `links` (up to 20 `{url, title}`, https only), stored on the move's event as its result. `note: required` needs a note. `agent: "never"` closes a move to assistants: the ontology never offers it to one, and only a person takes it.
 - **Nothing else moves the state.** `PATCH` with `status` answers `409 transition_not_allowed`, and a typed item with states never goes on a work group workflow (`409 typed_item_not_on_workflow`; auto-start leaves it alone).
 - **`moves`.** `GET /v1/work-items/{id}`, and a teammate's `work_workflow`, list the transitions the caller may take now, with what each needs, so a client draws a button per move.
-- **A state a later version removed** can only be left by a transition to a cancelled state.
+- **A state a later version removed** can only be left by a transition to a cancelled state. The ontology doesn't offer that move, since no declared `from` holds the state: the person cancels such an item in the app.
 
 Every state change is one `item.state_changed` event with `from_state`, `to_state`, `status_from`, `status_to`, and `transition` or `offer_event`, plus any `note` and `payload`. Everyone on the item and its creator are told. A move into a closed phase ends its pending offers.
 

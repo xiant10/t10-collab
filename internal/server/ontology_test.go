@@ -249,9 +249,15 @@ func TestItemTypesAreTheTenantLayer(t *testing.T) {
 	if p, _ := properties["property_followup__rooms"].(map[string]any); p["type"] != "integer" {
 		t.Errorf("rooms = %v", properties["property_followup__rooms"])
 	}
-	moves := layer["action_types"].(map[string]any)["work_item.move"].(map[string]any)["values"].(map[string]any)["move"]
-	if !slices.Contains(strs(moves), "deliver") {
-		t.Errorf("moves = %v", moves)
+	// Its steps are transitions of state, and move takes no tenant values.
+	steps := []string{}
+	for _, tr := range transitionsOfState(t, d) {
+		if tr["variant"] == "sales.presales" {
+			steps = append(steps, tr["id"].(string))
+		}
+	}
+	if !slices.Contains(steps, "deliver") || layer["action_types"] != nil {
+		t.Errorf("steps = %v, action_types = %v", steps, layer["action_types"])
 	}
 	// The core is the same with or without types.
 	for _, key := range []string{"object_types", "action_types", "version"} {

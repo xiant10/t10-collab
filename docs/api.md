@@ -279,7 +279,7 @@ collab's log lines carry the request's `trace_id` and its `tenant_id`, and an ag
 | `unknown_type` | 422 | No such item type in this tenant |
 | `transition_not_allowed`, `typed_item_not_on_workflow` | 409 | The item's type has no such move from its state for the caller, or its states keep it off workflows |
 | `requirements_unmet` | 422 | A field, payload or note the move needs is empty |
-| `invalid_type`, `type_version_stale`, `type_fixed`, `type_default_missing` | 400, 409 | On the type routes: a bad definition or tailoring, a version that isn't newer, a changed `visibility` or `departure`, or a tenant version with no default at its version |
+| `invalid_type`, `type_version_stale`, `type_fixed`, `type_default_missing` | 400, 409 | On the type routes: a bad definition or tailoring, one whose tenant layer would break a rule of the ontology (the message names the rules), a version that isn't newer, a changed `visibility` or `departure`, or a tenant version with no default at its version |
 | `agent_loop` | 409 | Agents have passed it on too often, and the sending agent has no manager to send it to instead |
 | `rate_limited` | 429 | Too many sends this hour |
 | `question_limit` | 429 | 5 questions on this item since it last moved: send it to the lead or a manager instead |

@@ -1489,6 +1489,7 @@ components:
         requires: {type: array, items: {type: string}, description: Fields that must be filled, or payload keys that must be given}
         payload: {type: array, items: {type: string, enum: [reply, links]}}
         note: {type: string, enum: [required]}
+        agent: {type: string, enum: [never], description: Closes the step to assistants; a tenant version keeps it}
     Move:
       type: object
       properties:

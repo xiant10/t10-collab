@@ -22,7 +22,9 @@
  *     <prefix>_act. A module whose manifest doesn't list auto_apply skips those checks;
  *   sensitive: optionally, a reference in_scope sees with a value in a sensitive property, for the masking checks.
  *     Without it the suite looks for one with in_scope's search of each type that has a sensitive property;
- *   mcp: optionally, the path of the module's MCP endpoint, /mcp when left out.
+ *   mcp: optionally, the path of the module's MCP endpoint, /mcp when left out;
+ *   partial: optionally, {token, type}: a person's token in a tenant whose configuration breaks a rule, and a type to
+ *     search there, for the check that a broken layer is served partially.
  * agent_apply's grant also holds <prefix>:act, which <prefix>_withdraw needs to undo what an agent applied.
  * An object may be "$first:<type>", the first object in_scope's search finds, or "$newest:<type>", the same, read
  * when it's used. The self-test needs Go and the t10-modkit checkout beside this workspace.
@@ -50,6 +52,7 @@ export type Config = {
 	auto_apply?: ActionCase;
 	sensitive?: string;
 	mcp?: string;
+	partial?: { token: string; type: string };
 };
 
 class Failure extends Error {}
@@ -335,10 +338,16 @@ export async function runSuite(base: string, config: Config, log: (line: string)
 	});
 
 	// Refusals say what would fit, and objects name what is open.
+	// A type's transitions of a property, the core's then the tenant layer's.
+	const transitionsOf = (type: string, prop: string, d: Json = descriptor): Json[] => [
+		...(d?.object_types?.[type]?.transitions?.[prop] ?? []),
+		...(d?.tenant?.object_types?.[type]?.transitions?.[prop] ?? []),
+	];
 	const paramsOf = (action: string): Record<string, Json> => {
 		const out: Record<string, Json> = {};
+		const on = descriptor?.action_types?.[action]?.on;
 		for (const [name, p] of Object.entries(descriptor?.action_types?.[action]?.params ?? {}) as [string, Json][]) {
-			const added: string[] = descriptor?.tenant?.action_types?.[action]?.values?.[name] ?? [];
+			const added: string[] = p.transition ? transitionsOf(on, p.transition).map((t) => t.id) : (descriptor?.tenant?.action_types?.[action]?.values?.[name] ?? []);
 			out[name] = { ...p, values: [...new Set([...(p.values ?? []), ...added])] };
 		}
 		return out;
@@ -359,7 +368,7 @@ export async function runSuite(base: string, config: Config, log: (line: string)
 	const enumCase = async (): Promise<{ action: string; object: string; param: string; values: string[] } | undefined> => {
 		for (const [action, a] of Object.entries(descriptor?.action_types ?? {}) as [string, Json][]) {
 			if (!a.on) continue;
-			const param = Object.entries(paramsOf(action)).find(([, p]: [string, Json]) => p.type === "enum" && p.values.length > 0)?.[0];
+			const param = Object.entries(paramsOf(action)).find(([, p]: [string, Json]) => p.type === "enum" && !p.transition && p.values.length > 0)?.[0];
 			if (!param) continue;
 			for (const o of await objectsOf(a.on)) {
 				const entry = o.actions.find((s: Json) => s.action === action);
@@ -681,6 +690,139 @@ export async function runSuite(base: string, config: Config, log: (line: string)
 		}
 	});
 
+	// Transitions: a parameter that picks one takes only what's open, and leaves its property at its to.
+	const transitionActions = Object.entries(descriptor?.action_types ?? {}).flatMap(([action, a]: [string, Json]) =>
+		Object.entries(a.params ?? {})
+			.filter(([, p]: [string, Json]) => p.transition)
+			.map(([param, p]: [string, Json]) => ({ action, on: a.on as string, param, prop: p.transition as string })),
+	);
+	// Objects in_scope sees with a transition open, as {object, action, param, prop, open}.
+	const openTransitions = async () => {
+		const found: Json[] = [];
+		for (const t of transitionActions) {
+			for (const o of await objectsOf(t.on)) {
+				const entry = o.actions.find((s: Json) => s.action === t.action);
+				if (entry?.allowed && entry.open?.[t.param]?.length > 0) found.push({ ...t, object: o, open: entry.open[t.param] });
+			}
+		}
+		return found;
+	};
+	const noTransitions = transitionActions.length > 0 ? undefined : "the descriptor declares no parameter that picks a transition";
+	await check(
+		"open transitions match the object's state and variant, and others are refused",
+		async () => {
+			const found = await openTransitions();
+			must(found.length > 0, "no object in_scope sees has a transition open");
+			for (const f of found) {
+				const value = f.object.properties[f.prop];
+				const variant = f.object.properties[descriptor.object_types[f.on]?.variant_by];
+				const declared = transitionsOf(f.on, f.prop);
+				for (const id of f.open) {
+					const t = declared.find((x) => x.id === id && (x.variant === undefined || x.variant === variant));
+					must(t, `${f.object.ref}'s ${f.action} opens ${id}, which ${f.on}.${f.prop} doesn't declare for its variant ${variant}`);
+					must(t.from.includes(value), `${f.object.ref}'s ${f.action} opens ${id}, whose from ${JSON.stringify(t.from)} doesn't hold its ${f.prop} ${value}`);
+				}
+				const other = declared.find((x) => !f.open.includes(x.id));
+				if (other) {
+					const refused = errorOn(await validate(f.action, f.object.ref, { [f.param]: other.id }), f.param);
+					must(refused?.code === "not_allowed" && same(refused.allowed, f.open), `${f.action} with ${other.id} on ${f.object.ref} answered ${JSON.stringify(refused)}, not not_allowed with ${JSON.stringify(f.open)}`);
+				}
+			}
+		},
+		noTransitions,
+	);
+	// A transition closed to agents that in_scope may take on an object.
+	let closed: Json | undefined;
+	for (const f of noTransitions ? [] : await openTransitions()) {
+		const id = f.open.find((x: string) => transitionsOf(f.on, f.prop).some((t) => t.id === x && t.agent === "never"));
+		if (id && !closed) closed = { ...f, id };
+	}
+	await check(
+		"a transition closed to agents is refused and unnamed for them",
+		async () => {
+			const d = await toolData(`${prefix}_describe`, {});
+			must(!transitionsOf(closed.on, closed.prop, d).some((t) => t.id === closed.id), `${prefix}_describe names ${closed.id}, which is closed to agents`);
+			const got = await toolData(`${prefix}_get`, { ref: closed.object.ref });
+			const entry = (got.actions ?? []).find((a: Json) => a.action === closed.action);
+			must(!(entry?.open?.[closed.param] ?? []).includes(closed.id), `${prefix}_get opens ${closed.id} to an agent`);
+			const before = await call("GET", "/v1/proposals", person);
+			const drafted = await tool(`${prefix}_propose`, { action: closed.action, object: closed.object.ref, params: { [closed.param]: closed.id } });
+			must(drafted.error === "not_allowed_for_agents", `${prefix}_propose of ${closed.id} answered ${drafted.error ?? "a draft"}`);
+			const after = await call("GET", "/v1/proposals", person);
+			must(after.body?.proposals?.length === before.body?.proposals?.length, "a draft was stored");
+			if (autoApply() && config.tokens.agent_apply) {
+				const acted = await tool(`${prefix}_act`, { action: closed.action, object: closed.object.ref, revision: closed.object.revision, params: { [closed.param]: closed.id }, request_id: `conformance-${randomUUID()}` }, config.tokens.agent_apply);
+				must(acted.error === "not_allowed_for_agents", `${prefix}_act of ${closed.id} with ${prefix}:apply answered ${acted.error ?? "a result"}`);
+			}
+		},
+		noTransitions ?? (closed ? undefined : "no object in_scope sees has a transition closed to agents open"),
+	);
+	await check(
+		"a transition leaves its property at its to",
+		async () => {
+			const [f] = await openTransitions();
+			must(f, "no object in_scope sees has a transition open");
+			const id = f.open[0];
+			const variant = f.object.properties[descriptor.object_types[f.on]?.variant_by];
+			const t = transitionsOf(f.on, f.prop).find((x) => x.id === id && (x.variant === undefined || x.variant === variant));
+			const applied = await call("POST", `/v1/actions/${encodeURIComponent(f.action)}/apply`, person, { object: f.object.ref, revision: f.object.revision, params: { [f.param]: id } }, { "idempotency-key": `conformance-${randomUUID()}` });
+			must(applied.status === 200, `applying ${id} on ${f.object.ref} answered ${applied.status} ${applied.text}`);
+			const got = await call("GET", objectPath(f.object.ref), person);
+			must(got.body?.properties?.[f.prop] === t.to, `after ${id}, ${f.object.ref}'s ${f.prop} is ${got.body?.properties?.[f.prop]}, not ${t.to}`);
+		},
+		noTransitions,
+	);
+	// Actions with a label parameter of two values or more, for the check that the value changes nothing else.
+	const labelled = Object.entries(descriptor?.action_types ?? {}).flatMap(([action, a]: [string, Json]) => {
+		if (!a.on) return [];
+		const params = paramsOf(action);
+		const param = Object.keys(params).find((k) => params[k].label === true && params[k].values.length >= 2);
+		return param ? [{ action, on: a.on as string, param, params }] : [];
+	});
+	await check(
+		"a label parameter's value leaves the object's enum properties the same",
+		async () => {
+			let tried = 0;
+			for (const l of labelled) {
+				const o = (await objectsOf(l.on)).find((x) => x.actions.some((s: Json) => s.action === l.action && s.allowed && !s.open?.[l.param]));
+				if (!o) continue;
+				const enums = Object.entries(descriptor.object_types[l.on].properties).filter(([, p]: [string, Json]) => p.type === "enum" && !p.derived).map(([k]) => k);
+				const fill: Record<string, Json> = {};
+				for (const [k, p] of Object.entries(l.params) as [string, Json][]) {
+					if (!p.required || k === l.param) continue;
+					fill[k] = p.type === "enum" ? p.values[0] : p.type === "string" || p.type === "text" ? "Conformance" : undefined;
+				}
+				if (Object.values(fill).some((v) => v === undefined)) continue;
+				const ends: string[] = [];
+				for (const value of l.params[l.param].values.slice(0, 2)) {
+					const now = await call("GET", objectPath(o.ref), person);
+					const a = await call("POST", `/v1/actions/${encodeURIComponent(l.action)}/apply`, person, { object: o.ref, revision: now.body.revision, params: { ...fill, [l.param]: value } }, { "idempotency-key": `conformance-${randomUUID()}` });
+					must(a.status === 200, `${l.action} with ${l.param} ${value} answered ${a.status} ${a.text}`);
+					const after = await call("GET", objectPath(o.ref), person);
+					ends.push(JSON.stringify(enums.map((k) => after.body.properties?.[k])));
+				}
+				must(ends[0] === ends[1], `${l.action}'s ${l.param} decides ${o.ref}'s ${enums.join(", ")}: ${ends[0]} then ${ends[1]}`);
+				tried++;
+			}
+			must(tried > 0, "no object in_scope sees takes an action with a label parameter");
+		},
+		labelled.length > 0 ? undefined : "the descriptor declares no label parameter with two values",
+	);
+	await check(
+		"a broken tenant layer is served partially",
+		async () => {
+			const { token, type } = config.partial!;
+			const d = await call("GET", "/v1/ontology", token);
+			must(d.status === 200 && d.body?.tenant?.partial === true, `the broken tenant's descriptor answered ${d.status}, partial ${d.body?.tenant?.partial}`);
+			const errors = checkDescriptor(d.body);
+			must(errors.length === 0, `its partial descriptor breaks the rules: ${errors.join("; ")}`);
+			const s = await call("POST", `/v1/objects/${encodeURIComponent(type)}/search`, token, {});
+			must(s.status === 200, `a search there answered ${s.status} ${s.text}`);
+			must(!("partial" in (descriptor?.tenant ?? {})), "in_scope's sound layer is marked partial");
+		},
+		config.partial ? undefined : "the config names no partial tenant",
+	);
+
 	// Auto-apply: a person can let their assistant apply propose actions, which the grant carries as <prefix>:apply.
 	const applier = config.tokens.agent_apply as string;
 	const noAutoApply = !autoApply() ? "the manifest doesn't list auto_apply" : !applier ? "the config names no tokens.agent_apply" : undefined;
@@ -835,6 +977,12 @@ const breaks: Record<string, string> = {
 	"unknown-names": "unknown names list the known ones",
 	"tool-details": "tool errors keep their first line",
 	"tool-leak": "tool errors keep their first line",
+	"transition-open": "open transitions match",
+	"transition-to": "a transition leaves its property at its to",
+	"transition-agent": "a transition closed to agents",
+	"transition-label": "descriptor meets the schema",
+	"label-effect": "a label parameter's value",
+	partial: "a broken tenant layer is served partially",
 };
 
 async function freePort(): Promise<number> {

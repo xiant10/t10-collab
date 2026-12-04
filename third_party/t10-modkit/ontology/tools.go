@@ -62,7 +62,7 @@ func (r *Registry[C]) Tools() []Tool[C] {
 	tools := []Tool[C]{
 		{
 			Tool: docsmcp.Tool{Name: p + "_describe", Action: read, InputSchema: schema(nil, map[string]any{}),
-				Description: "Describe what this module holds for the user's company: its object types and what each is for, their properties with what each means (sensitive ones marked, and always masked for you), links, and the actions you may propose or take, with this company's own values such as stages and kinds. A property with a variant is only on objects whose variant_by property has that value, and value_info says which variant each value belongs to. An action's when names the state it needs. tool_prefix names the tools that read this module's references. Call it before searching a type or proposing an action for the first time."},
+				Description: "Describe what this module holds for the user's company: its object types and what each is for, their properties with what each means (sensitive ones marked, and always masked for you), links, and the actions you may propose or take, with this company's own values such as stages and kinds. A property with a variant is only on objects whose variant_by property has that value, and value_info says which variant each value belongs to. An action's when names the state it needs. A type's transitions say how an enum property moves, from which values to which: a parameter with transition picks one of them, and only those in the object's open can be taken now. tool_prefix names the tools that read this module's references. Call it before searching a type or proposing an action for the first time."},
 			Run: r.toolDescribe,
 		},
 		{
@@ -235,9 +235,34 @@ func (r *Registry[C]) toolDescribe(ctx context.Context, c C, _ string, args json
 		a.AgentApplies = &applies
 		d.ActionTypes[name] = a
 	}
+	// Transitions closed to agents aren't described to them.
+	for name, t := range d.ObjectTypes {
+		t.Transitions = forAgents(t.Transitions)
+		d.ObjectTypes[name] = t
+	}
+	for name, t := range d.Tenant.ObjectTypes {
+		t.Transitions = forAgents(t.Transitions)
+		d.Tenant.ObjectTypes[name] = t
+	}
 	d.Restricted = []string{}
 	d.ToolPrefix = r.opts.Prefix
 	return r.toolResult(d)
+}
+
+// forAgents leaves out the transitions closed to agents.
+func forAgents(byProperty map[string][]Transition) map[string][]Transition {
+	if byProperty == nil {
+		return nil
+	}
+	out := map[string][]Transition{}
+	for prop, ts := range byProperty {
+		for _, t := range ts {
+			if t.Agent != Never {
+				out[prop] = append(out[prop], t)
+			}
+		}
+	}
+	return out
 }
 
 func (r *Registry[C]) toolSearch(ctx context.Context, c C, _ string, args json.RawMessage) map[string]any {

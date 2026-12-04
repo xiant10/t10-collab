@@ -54,14 +54,14 @@ The hand-written `work_get` added pending offers, who's working and the latest m
 - `pending_offers` (integer);
 - `working` (integer).
 
-`relation` is filterable, so the views `owned`, `collaborating`, `claimable` and `reports` are searches (`relation eq owner`, …). The generated `work_get` then answers everything the old one did, and the old one can go. `moves` (a typed item's transitions the caller may take) is the actions list itself: `work_item.move`'s `Open` answers them from the type the row already holds, so its entry lists them as `open.move`, the library refuses any other step with those as `allowed`, and with none open the move is `wrong_state`.
+`relation` is filterable, so the views `owned`, `collaborating`, `claimable` and `reports` are searches (`relation eq owner`, …). The generated `work_get` then answers everything the old one did, and the old one can go. `moves` (a typed item's transitions the caller may take) is the actions list itself: the library opens the type's transitions from the item's state, `work_item.move`'s `Open` narrows them to those the caller's relation takes from the type the row already holds, its entry lists them as `open.move`, the library refuses any other step with those as `allowed`, and with none open the move is `wrong_state`. A step with `agent: "never"` is never open to an assistant.
 
 ### 3. Item types are the tenant layer
 
 The core declares `work_item.type` and `work_item.state` as enums without values. The tenant layer gives:
 - the tenant's types (`GET /v1/types`'s set) and the union of their states;
 - each type's fields as properties named `<type with _>__<field>`: a string with options is an `Enum`, a number a `Decimal`, and the rest `Text`, `Integer` or `Boolean`;
-- `work_item.move`'s `move` takes the union of their transitions' IDs, so it's a label parameter.
+- their steps are transitions of `state`, each with its type as `variant`, and `work_item.move`'s `move` picks one (`transition: "state"`). It was a label parameter taking the union of the steps' IDs until add-ontology-transitions (core version 5): the value decides where the item ends up, which a label promises it doesn't.
 
 `tenant.revision` is a counter collab keeps (`collab.type_revision`, migration `0014`), bumped in the same transaction as any change to a type or a tenant version of one.
 
@@ -74,7 +74,7 @@ The core declares `work_item.type` and `work_item.state` as enums without values
 | `work_item.create` | `Service.Create` with the item's `client_ref` as the idempotency key | `undoable`, 24 h | The person's own task: an assistant may make it, and the person can take it back. Undo soft-deletes it; `undo_conflict` once someone else is on it, it's on a work group, or it was sent |
 | `work_item.edit` | `Service.Update` (title, description, due, priority) | `propose` | Others on the item see the change |
 | `work_item.set_status` | `Service.Update` (status) for an untyped item | `propose` | Same |
-| `work_item.move` | `Service.Transition` for a typed item | `propose` | `move` is an enum with no core values, held to the item's open moves by the library before apply, as ledgermod's stage is |
+| `work_item.move` | `Service.Transition` for a typed item | `propose` | `move` picks a transition of `state`, held to the item's open ones by the library before apply and to its `to` after, as ledgermod's stage is |
 | `work_item.comment` | the comment service | `propose` | Everyone on the item is told at once, so it can't be undone |
 | `work_item.link` | `Service.AddLink` | `propose` | Others see it |
 | `work_item.send` | `offers.Service.Send` | `propose` | A hand-off the person confirms and the recipient accepts. It isn't access control, so it's not `restricted`; it replaces the suggestion |

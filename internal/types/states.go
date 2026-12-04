@@ -100,7 +100,12 @@ type Transition struct {
 	// Payload is the result keys the move may carry.
 	Payload []string `json:"payload,omitempty"`
 	Note    string   `json:"note,omitempty"`
+	// Agent "never" closes the step to assistants: only people take it.
+	Agent string `json:"agent,omitempty"`
 }
+
+// AgentNever closes a step to assistants.
+const AgentNever = "never"
 
 // HasStates reports whether the type has a lifecycle of its own.
 func (t Type) HasStates() bool { return len(t.States) > 0 }
@@ -329,6 +334,8 @@ func (d *Definition) validateTransitions() error {
 			return invalid("%s: label must be 1 to %d characters", what, maxLabel)
 		case tr.Note != "" && tr.Note != NoteRequired:
 			return invalid("%s: note can only be required", what)
+		case tr.Agent != "" && tr.Agent != AgentNever:
+			return invalid("%s: agent can only be never", what)
 		}
 		seen[tr.ID] = true
 		if err := d.states(append(slices.Clone(tr.From), tr.To), what); err != nil {

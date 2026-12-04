@@ -1,6 +1,6 @@
 {
   "module": "collab",
-  "version": 4,
+  "version": 5,
   "object_types": {
     "comment": {
       "label": "Comment",
@@ -480,7 +480,7 @@
     "work_item.move": {
       "label": "Move",
       "label_zh": "推进",
-      "description": "Take one of the steps a module's item type allows from the item's state, such as answering a help request. The item's actions name the steps open to the user now, as open.move.",
+      "description": "Take one of the steps a module's item type allows from the item's state, such as answering a help request. Its type's steps are work_item's transitions of state in work_describe; the item's actions name the ones open to the user now, as open.move.",
       "on": "work_item",
       "params": {
         "move": {
@@ -489,7 +489,7 @@
           "name_zh": "步骤",
           "required": true,
           "description": "One of the steps open on the item now, from open.move in its actions.",
-          "label": true
+          "transition": "state"
         },
         "note": {
           "type": "text",

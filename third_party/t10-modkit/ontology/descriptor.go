@@ -87,6 +87,24 @@ type Param struct {
 	// Label promises that the action's effect doesn't depend on the value, so a
 	// tenant layer may add values to it. The module's own tests keep the promise.
 	Label bool `json:"label,omitempty"`
+	// Transition names the enum property of the action's type whose
+	// transitions this parameter picks: its values are their IDs, open ones
+	// only, and after apply the property is at the transition's To. It is
+	// never Label and declares no Values.
+	Transition string `json:"transition,omitempty"`
+}
+
+// Transition is one declared change of an enum property: from any of From to
+// To, on objects of Variant (every variant when empty). Agent "never" closes
+// it to agents, whatever the action's tier.
+type Transition struct {
+	ID      string   `json:"id"`
+	Label   string   `json:"label,omitempty"`
+	LabelZh string   `json:"label_zh,omitempty"`
+	From    []string `json:"from"`
+	To      string   `json:"to"`
+	Variant string   `json:"variant,omitempty"`
+	Agent   Tier     `json:"agent,omitempty"`
 }
 
 // Link is a named link from an object type to another.
@@ -112,6 +130,9 @@ type ObjectTypeInfo struct {
 	// VariantBy names the core enum property whose value says which tenant
 	// properties (their Variant) an object carries.
 	VariantBy string `json:"variant_by,omitempty"`
+	// Transitions are the declared changes of its enum properties, by
+	// property: a fixed lifecycle in the core. A tenant layer may add more.
+	Transitions map[string][]Transition `json:"transitions,omitempty"`
 }
 
 // ActionTypeInfo is an action type as the descriptor shows it.
@@ -174,7 +195,10 @@ type Descriptor struct {
 
 // Tenant is one tenant's layer over the core: values and properties only.
 type Tenant struct {
-	Revision    int64                   `json:"revision"`
+	Revision int64 `json:"revision"`
+	// Partial says parts of the tenant's configuration broke a rule and were
+	// left out, so the layer is served without them.
+	Partial     bool                    `json:"partial,omitempty"`
 	ObjectTypes map[string]TenantType   `json:"object_types,omitempty"`
 	ActionTypes map[string]TenantAction `json:"action_types,omitempty"`
 }
@@ -185,9 +209,12 @@ type TenantType struct {
 	// ValueInfo says, for an enum property, which variant each value belongs
 	// to and how it is labelled there: one entry per value and variant. A
 	// value with entries belongs only to the variants they name.
-	ValueInfo  map[string][]ValueInfo `json:"value_info,omitempty"`
-	Properties map[string]Property    `json:"properties,omitempty"`
-	Links      map[string]TenantLink  `json:"links,omitempty"`
+	ValueInfo map[string][]ValueInfo `json:"value_info,omitempty"`
+	// Transitions are the tenant's own changes of core enum properties, by
+	// property, such as a pack's stage order or an item type's steps.
+	Transitions map[string][]Transition `json:"transitions,omitempty"`
+	Properties  map[string]Property     `json:"properties,omitempty"`
+	Links       map[string]TenantLink   `json:"links,omitempty"`
 }
 
 // ValueInfo is one enum value in one variant, with its labels there.
@@ -260,15 +287,46 @@ func (d Descriptor) LinkProperties(objectType, link string) map[string]Property 
 	return merge(l.Properties, layer.Properties, layer.Values)
 }
 
-// Params are an action's parameters with the values its tenant layer adds.
+// Params are an action's parameters with the values its tenant layer adds. A
+// transition parameter's values are its property's transition IDs.
 func (d Descriptor) Params(action string) map[string]Param {
 	a := d.ActionTypes[action]
 	out := make(map[string]Param, len(a.Params))
 	for name, p := range a.Params {
-		if added := d.Tenant.ActionTypes[action].Values[name]; len(added) > 0 {
+		if p.Transition != "" {
+			for _, t := range d.Transitions(a.On)[p.Transition] {
+				p.Values = appendNew(p.Values, []string{t.ID})
+			}
+		} else if added := d.Tenant.ActionTypes[action].Values[name]; len(added) > 0 {
 			p.Values = appendNew(p.Values, added)
 		}
 		out[name] = p
+	}
+	return out
+}
+
+// Transitions are a type's transitions, the core's then the tenant layer's,
+// by property.
+func (d Descriptor) Transitions(objectType string) map[string][]Transition {
+	out := map[string][]Transition{}
+	for prop, ts := range d.ObjectTypes[objectType].Transitions {
+		out[prop] = append(out[prop], ts...)
+	}
+	for prop, ts := range d.Tenant.ObjectTypes[objectType].Transitions {
+		out[prop] = append(out[prop], ts...)
+	}
+	return out
+}
+
+// TransitionsFrom are the transitions of a property open from a value on an
+// object of a variant: those of its variant, or of every variant, whose From
+// holds the value.
+func (d Descriptor) TransitionsFrom(objectType, property, variant, value string) []Transition {
+	var out []Transition
+	for _, t := range d.Transitions(objectType)[property] {
+		if (t.Variant == "" || t.Variant == variant) && slices.Contains(t.From, value) {
+			out = append(out, t)
+		}
 	}
 	return out
 }

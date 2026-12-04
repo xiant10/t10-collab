@@ -7,6 +7,8 @@ package ontology
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -26,7 +28,7 @@ import (
 )
 
 // Version is the core's version, raised whenever the core changes.
-const Version = 4
+const Version = 5
 
 // schema holds the drafts and undo entries, beside collab's own tables: the
 // db package migrates them.
@@ -67,6 +69,11 @@ func New(d Deps, authenticate func(*http.Request) (policy.Caller, onto.Token, er
 		Undo:      undo.Postgres{Pool: d.Pool, Schema: schema},
 		Errors:    errors,
 		Titles:    o.titles,
+		// A stored type that breaks a layer rule is left out of the tenant's
+		// layer; the log names the tenant, the type and the rule.
+		Report: func(ctx context.Context, tenant string, problems []string) {
+			slog.WarnContext(ctx, "ontology tenant layer left parts out", "tenant", tenant, "problems", strings.Join(problems, "; "))
+		},
 	})
 	o.declareItems()
 	o.declareLists()
@@ -80,7 +87,7 @@ func New(d Deps, authenticate func(*http.Request) (policy.Caller, onto.Token, er
 func (o *Ontology) Registry() *onto.Registry[policy.Caller] { return o.reg }
 
 // tenant is the tenant layer: the item types that apply in the tenant, their
-// states, their fields as properties, and the steps their items may take.
+// states, their fields as properties, and their steps as transitions.
 func (o *Ontology) tenant(ctx context.Context, c policy.Caller) (onto.Tenant, error) {
 	revision, err := o.d.Types.Revision(ctx)
 	if err != nil {
@@ -90,8 +97,35 @@ func (o *Ontology) tenant(ctx context.Context, c policy.Caller) (onto.Tenant, er
 	if err != nil {
 		return onto.Tenant{}, err
 	}
-	var typeIDs, states, moves []string
+	return layer(revision, all), nil
+}
+
+// CheckType refuses a type, as a module pushes it for every tenant or for one,
+// when the tenant layer it would make breaks a rule of the ontology.
+func (o *Ontology) CheckType(ctx context.Context, tenantID string, d types.Definition) error {
+	all, err := o.d.Types.List(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	pushed := types.Type{Definition: d}
+	if i := slices.IndexFunc(all, func(t types.Type) bool { return t.ID == d.ID }); i >= 0 {
+		all[i] = pushed
+	} else {
+		all = append(all, pushed)
+	}
+	if err := onto.CheckTenant(o.reg.Core(), layer(0, all)); err != nil {
+		return fmt.Errorf("%w: it would break the ontology's tenant layer: %v", types.ErrInvalid, err)
+	}
+	return nil
+}
+
+// layer is the tenant layer item types make: their IDs as work_item.type, their
+// states with each type's labels, their fields as properties, and their steps
+// as transitions of state.
+func layer(revision int64, all []types.Type) onto.Tenant {
+	var typeIDs, states []string
 	var stateInfo []onto.ValueInfo
+	var steps []onto.Transition
 	props := map[string]onto.Property{}
 	for _, t := range all {
 		if t.ID != types.Task {
@@ -105,10 +139,10 @@ func (o *Ontology) tenant(ctx context.Context, c policy.Caller) (onto.Tenant, er
 			// may share a state's ID and name it differently.
 			stateInfo = append(stateInfo, onto.ValueInfo{Value: s, Variant: t.ID, Label: t.States[s].Label})
 		}
+		// Each step is a transition of state, for items of its type. Who may
+		// take it, what it requires and carries stay collab's.
 		for _, tr := range t.Transitions {
-			if !slices.Contains(moves, tr.ID) {
-				moves = append(moves, tr.ID)
-			}
+			steps = append(steps, onto.Transition{ID: tr.ID, Label: tr.Label, From: tr.From, To: tr.To, Variant: t.ID, Agent: onto.Tier(tr.Agent)})
 		}
 		for key, f := range t.Fields.Properties {
 			p := onto.Property{Type: fieldKind(f), Name: f.Title, Description: f.Title, Variant: t.ID}
@@ -130,15 +164,14 @@ func (o *Ontology) tenant(ctx context.Context, c policy.Caller) (onto.Tenant, er
 	if len(states) > 0 {
 		values["state"] = states
 	}
-	layer := onto.TenantType{Values: values, Properties: props}
+	item := onto.TenantType{Values: values, Properties: props}
 	if len(stateInfo) > 0 {
-		layer.ValueInfo = map[string][]onto.ValueInfo{"state": stateInfo}
+		item.ValueInfo = map[string][]onto.ValueInfo{"state": stateInfo}
 	}
-	out := onto.Tenant{Revision: revision, ObjectTypes: map[string]onto.TenantType{"work_item": layer}}
-	if len(moves) > 0 {
-		out.ActionTypes = map[string]onto.TenantAction{"work_item.move": {Values: map[string][]string{"move": moves}}}
+	if len(steps) > 0 {
+		item.Transitions = map[string][]onto.Transition{"state": steps}
 	}
-	return out, nil
+	return onto.Tenant{Revision: revision, ObjectTypes: map[string]onto.TenantType{"work_item": item}}
 }
 
 // nameTTL is how long a member's name is reused for titles.

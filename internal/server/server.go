@@ -343,6 +343,15 @@ func (s *Server) handleRunResult(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// checkType refuses a type whose tenant layer would break a rule of the
+// ontology, after the type's own checks, so their errors come first.
+func (s *Server) checkType(r *http.Request, tenant string, d types.Definition) error {
+	if err := d.Validate(); err != nil {
+		return err
+	}
+	return s.ontology.CheckType(r.Context(), tenant, d)
+}
+
 // handlePutType takes an item type's default, or one tenant's version of it,
 // from the module that owns it, with that module's service token. Errors carry their detail, because they
 // describe the module's own declaration, never a record.
@@ -367,9 +376,13 @@ func (s *Server) handlePutType(w http.ResponseWriter, r *http.Request) {
 	case r.Pattern == "PUT "+tenantTypeRoute && !people.ValidID(tenant):
 		err = fmt.Errorf("%w: name a tenant", types.ErrInvalid)
 	case r.Pattern == "PUT "+tenantTypeRoute:
-		t, err = s.Types.PutTenant(r.Context(), service, tenant, d)
+		if err = s.checkType(r, tenant, d); err == nil {
+			t, err = s.Types.PutTenant(r.Context(), service, tenant, d)
+		}
 	default:
-		t, err = s.Types.Put(r.Context(), service, d)
+		if err = s.checkType(r, "", d); err == nil {
+			t, err = s.Types.Put(r.Context(), service, d)
+		}
 	}
 	switch {
 	case errors.Is(err, types.ErrNoDefault):

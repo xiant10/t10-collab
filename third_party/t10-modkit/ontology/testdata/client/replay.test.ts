@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { ApiError } from "../../../web/api.ts";
-import { allowedActions, formatValue, OntologyClient, openValues, paramChoices, paramsOf, propertiesOf, splitRef, workbenchModules } from "../../../web/ontology.ts";
+import { allowedActions, formatValue, OntologyClient, openValues, paramChoices, paramsOf, propertiesOf, splitRef, transitionsOf, workbenchModules } from "../../../web/ontology.ts";
 
 type Exchange = { module: string; method: string; path: string; body?: string; status: number; response: unknown };
 type Case = { name: string; op: string; token: string; args: Record<string, any>; result?: unknown; error?: { status: number; code: string; details?: Record<string, unknown> } };
@@ -117,6 +117,13 @@ test("the helpers the components draw with", () => {
 	assert.deepEqual(openValues(deal, "deal.set_stage", "to"), ["商机"]);
 	assert.deepEqual(paramChoices(describe, "deal.set_stage", "to", deal, "en"), [{ value: "商机", label: "Opportunity" }]);
 	assert.deepEqual(paramChoices(describe, "deal.set_stage", "to", deal, "zh"), [{ value: "商机", label: "商机" }]);
+	// Stages are transitions: one from each to the next.
+	assert.deepEqual(transitionsOf(describe, "deal", "stage").map((t) => [t.from, t.to]), [[["线索"], "商机"], [["商机"], "在跟"]]);
+	assert.equal(paramsOf(describe, "deal.set_stage").to.transition, "stage");
+	assert.deepEqual(paramsOf(describe, "deal.set_stage").to.values, ["商机", "在跟"]);
+	const partial = fixture.cases.find((c) => c.name === "describe a partial tenant")!.result as any;
+	assert.equal(partial.tenant.partial, true);
+	assert.equal(describe.tenant.partial, undefined);
 	assert.deepEqual(paramChoices(describe, "record.add", "kind", deal, "en"), [{ value: "拜访", label: "拜访" }]);
 	assert.deepEqual(splitRef("sales:deal:deal_0001"), { module: "sales", type: "deal", id: "deal_0001" });
 	assert.equal(splitRef("not-a-ref"), undefined);

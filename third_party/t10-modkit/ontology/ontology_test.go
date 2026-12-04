@@ -151,7 +151,7 @@ func TestDescriptorCoreAndTenantLayer(t *testing.T) {
 	w := newWorld(t)
 	a := w.call("GET", "/v1/ontology", w.as(w.rep), nil)
 	a.want(t, 200, "")
-	if a.body["module"] != "sales" || a.body["version"].(float64) != 1 {
+	if a.body["module"] != "sales" || a.body["version"].(float64) != 2 {
 		t.Fatalf("descriptor: %s", a.raw)
 	}
 	stage := get(a.body, "object_types", "deal", "properties", "stage").(map[string]any)
@@ -233,9 +233,9 @@ func TestCheckTenantOnlyAdds(t *testing.T) {
 		"retypes the core": {ontology.Tenant{ObjectTypes: map[string]ontology.TenantType{"deal": {Properties: map[string]ontology.Property{"amount": {Type: ontology.String}}}}}, "redeclares a core property"},
 		"adds an action":   {ontology.Tenant{ActionTypes: map[string]ontology.TenantAction{"deal.close": {Values: map[string][]string{}}}}, "declares an action type"},
 		"adds a type":      {ontology.Tenant{ObjectTypes: map[string]ontology.TenantType{"invoice": {}}}, "isn't a core type"},
-		"values on a parameter that isn't a label": {ontology.Tenant{ActionTypes: map[string]ontology.TenantAction{"deal.set_stage": {Values: map[string][]string{"to": {"won"}}}}}, `isn't "label": true, on a propose action`},
-		"values on a string":                       {ontology.Tenant{ObjectTypes: map[string]ontology.TenantType{"deal": {Values: map[string][]string{"name": {"x"}}}}}, "not an enum"},
-		"values on an unknown link property":       {ontology.Tenant{ObjectTypes: map[string]ontology.TenantType{"deal": {Links: map[string]ontology.TenantLink{"stakeholders": {Values: map[string][]string{"since": {"x"}}}}}}}, "isn't declared"},
+		"values on a parameter that picks a transition": {ontology.Tenant{ActionTypes: map[string]ontology.TenantAction{"deal.set_stage": {Values: map[string][]string{"to": {"won"}}}}}, "picks a transition"},
+		"values on a string":                            {ontology.Tenant{ObjectTypes: map[string]ontology.TenantType{"deal": {Values: map[string][]string{"name": {"x"}}}}}, "not an enum"},
+		"values on an unknown link property":            {ontology.Tenant{ObjectTypes: map[string]ontology.TenantType{"deal": {Links: map[string]ontology.TenantLink{"stakeholders": {Values: map[string][]string{"since": {"x"}}}}}}}, "isn't declared"},
 	}
 	for name, tc := range cases {
 		err := ontology.CheckTenant(core, tc.layer)
@@ -272,8 +272,10 @@ func TestRefusedTenantLayer(t *testing.T) {
 	if err := reg.Check(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := reg.Describe(context.Background(), "u"); err == nil || !strings.Contains(err.Error(), "redeclares a core property") {
-		t.Fatalf("want a refused layer, got %v", err)
+	// A broken layer is served without its broken part, marked partial.
+	d, err := reg.Describe(context.Background(), "u")
+	if err != nil || !d.Tenant.Partial || len(d.Tenant.ObjectTypes["thing"].Properties) != 0 {
+		t.Fatalf("want a partial layer, got %v %+v", err, d.Tenant)
 	}
 }
 
