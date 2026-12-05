@@ -413,6 +413,9 @@ func (r *Registry[C]) Check() error {
 	if r.opts.Prefix == "" || r.opts.Authenticate == nil || r.opts.Who == nil || r.opts.Can == nil {
 		errs = append(errs, "options need Prefix, Authenticate, Who and Can")
 	}
+	if r.opts.Prefix == ReservedPrefix {
+		errs = append(errs, "the prefix "+ReservedPrefix+" is reserved for the gateway's own tools")
+	}
 	if err := CheckCore(r.Core()); err != nil {
 		errs = append(errs, err.Error())
 	}

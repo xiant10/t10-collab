@@ -695,6 +695,21 @@ export async function runSuite(base: string, config: Config, log: (line: string)
 		must(JSON.stringify(withToken) === JSON.stringify(anonymous), "the list with an agent's token differs from the one with no token");
 	});
 
+	await check("generated tools name their module and role in _meta, and no other tool does", async () => {
+		const listed = await listTools();
+		const generated = new Set(generatedNames());
+		for (const t of listed) {
+			const meta = t._meta?.["t10/ontology"];
+			if (generated.has(t.name)) {
+				const role = t.name.slice(prefix.length + 1);
+				must(meta?.module === descriptor.module && meta?.tool === role, `${t.name}'s _meta["t10/ontology"] is ${JSON.stringify(meta)}, not {module: ${descriptor.module}, tool: ${role}}`);
+			} else {
+				must(meta === undefined, `${t.name}, not a generated tool, carries _meta["t10/ontology"]`);
+			}
+		}
+		must(prefix !== "object", "the module's prefix is object, which the gateway reserves");
+	});
+
 	await check("tool results are marked as data", async () => {
 		const a = await tool(`${prefix}_get`, { ref: config.visible });
 		must(a.data !== undefined && a.data.ref === config.visible, `${prefix}_get answered outside <module_record>: ${a.text.slice(0, 200)}`);
@@ -1178,6 +1193,7 @@ const breaks: Record<string, string> = {
 	"filter-ops": "filter_ops are what search takes",
 	"count-by": "count_by counts add up to the total",
 	"closed-status": "activity reports how drafts ended",
+	"tool-meta": "generated tools name their module and role in _meta",
 };
 
 // Configs that don't fit the unbroken stub, and the check each must fail first.

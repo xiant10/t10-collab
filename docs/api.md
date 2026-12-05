@@ -176,7 +176,7 @@ Collab serves the workspace's ontology contract (`contracts/ontology/README.md`)
 
 ## Agent tools (MCP)
 
-`POST /mcp` takes one JSON-RPC message per request (MCP over Streamable HTTP, with no session or stream). `initialize`, `ping` and `tools/list` need no token. `tools/call` needs a delegated token listing `t10-collab`, with the tool's action on the token and on every grant in its chain.
+`POST /mcp` takes one JSON-RPC message per request (MCP over Streamable HTTP, with no session or stream). `initialize`, `ping` and `tools/list` need no token. `tools/call` needs a delegated token listing `t10-collab`, with the tool's action on the token and on every grant in its chain. Each generated ontology tool (`work_describe`, `work_get` and the rest) lists `_meta["t10/ontology"]`, `{"module": "collab", "tool": "<role>"}`, which ai-gateway's `object_get` reads to open a `collab:` reference; collab's own tools list none.
 
 ```http
 POST /mcp

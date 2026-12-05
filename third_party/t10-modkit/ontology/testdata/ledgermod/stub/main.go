@@ -40,7 +40,7 @@ var breaks = []string{"scope", "paging", "hidden", "unknown-type", "resolve", "d
 	"expected", "allowed-values", "unknown-param", "stale-revision", "open", "when", "when-check", "value-info", "unknown-names",
 	"tool-details", "tool-leak",
 	"transition-open", "transition-to", "transition-agent", "transition-label", "label-effect", "partial",
-	"filter-ops", "count-by", "closed-status"}
+	"filter-ops", "count-by", "closed-status", "tool-meta"}
 
 type order struct {
 	ID, Building, State, Summary string
@@ -427,7 +427,11 @@ func tools(reg *ontology.Registry[ledgermod.Caller], rule string) http.Handler {
 				if rule == "tools-tenant" && r.Header.Get("Authorization") != "" {
 					description += " For Example Works."
 				}
-				listed = append(listed, map[string]any{"name": t.Name, "description": description, "inputSchema": t.InputSchema})
+				entry := map[string]any{"name": t.Name, "description": description, "inputSchema": t.InputSchema}
+				if rule != "tool-meta" {
+					entry["_meta"] = t.Meta
+				}
+				listed = append(listed, entry)
 			}
 			reply(w, 200, map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": map[string]any{"tools": listed}})
 			return

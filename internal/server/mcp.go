@@ -48,7 +48,9 @@ type tool struct {
 	action            string
 	agentOnly         bool
 	schema            map[string]any
-	run               func(ctx context.Context, c policy.Caller, args json.RawMessage) (any, error)
+	// meta is listed as _meta: the ontology's generated tools name their module and role there.
+	meta map[string]any
+	run  func(ctx context.Context, c policy.Caller, args json.RawMessage) (any, error)
 	// generated runs a generated tool, which answers its MCP result itself.
 	generated func(ctx context.Context, c policy.Caller, agent string, args json.RawMessage) map[string]any
 }
@@ -111,7 +113,7 @@ func (s *Server) tools() []tool {
 	const id = "Work item ID, such as wi_ab12, or its reference, collab:work_item:wi_ab12"
 	tools := []tool{}
 	for _, g := range s.ontology.Registry().Tools() {
-		tools = append(tools, tool{name: g.Name, description: g.Description, action: g.Action, schema: g.InputSchema, generated: g.Run})
+		tools = append(tools, tool{name: g.Name, description: g.Description, action: g.Action, schema: g.InputSchema, meta: g.Meta, generated: g.Run})
 	}
 	return append(tools, []tool{
 		{
@@ -515,6 +517,9 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 		listed := make([]map[string]any, len(tools))
 		for i, t := range tools {
 			listed[i] = map[string]any{"name": t.name, "description": t.description, "inputSchema": t.schema}
+			if len(t.meta) > 0 {
+				listed[i]["_meta"] = t.meta
+			}
 		}
 		rpcResult(w, message.ID, map[string]any{"tools": listed})
 	case "tools/call":
