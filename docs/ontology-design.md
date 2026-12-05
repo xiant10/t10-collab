@@ -130,7 +130,11 @@ Added by the workspace change `agent-ontology-tools` (t10-modkit v0.6.0).
 - **Counting in SQL.** `work_item` counts with the same scoped query as its search, capped at 1,001. Work groups, comments and offers use the library's count, paging their light search, because they stay small per person.
 - **An agent undoes only what an agent did.** `work_withdraw` reaches the same undo as the route, and the item's history records the agent in the deletion's detail.
 
-### 10. How the module rules hold
+### 10. More ways to ask, and how drafts ended
+
+Added by the workspace's OpenSpec change `improve-ontology-for-agents` (core version 6). Every type opts into t10-modkit's extra operators (`Ops: search.All`), since all four already search through `ontology/search`. Columns that keep `''` for none (`description`, the subject reference) are mapped through `NULLIF`, so `exists` and `ne` see them as missing. `work_item` gains `owner_count`, counted in SQL beside the access policy, because "unassigned" has no single property in collab: a task's owners are a link. Offers gain a `Count`, so hand-offs count by state as items count by status. Closed drafts and the agent's describe come from the library and need nothing of collab.
+
+### 11. How the module rules hold
 
 - **One module, one database:** collab's objects, drafts and undo entries are in schema `collab`.
 - **Nothing reads another's tables:** a subject reference such as `sales:deal:…` is stored as a string and resolved by its own module; Workbench resolves drafts' records through each module's routes.

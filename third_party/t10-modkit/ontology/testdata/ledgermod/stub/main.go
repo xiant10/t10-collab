@@ -39,7 +39,8 @@ var breaks = []string{"scope", "paging", "hidden", "unknown-type", "resolve", "d
 	"total", "agent-links", "agent-lean", "withdraw-owner",
 	"expected", "allowed-values", "unknown-param", "stale-revision", "open", "when", "when-check", "value-info", "unknown-names",
 	"tool-details", "tool-leak",
-	"transition-open", "transition-to", "transition-agent", "transition-label", "label-effect", "partial"}
+	"transition-open", "transition-to", "transition-agent", "transition-label", "label-effect", "partial",
+	"filter-ops", "count-by", "closed-status"}
 
 type order struct {
 	ID, Building, State, Summary string
@@ -334,6 +335,19 @@ func breaking(rule string, next http.Handler) http.Handler {
 		case rule == "total" && strings.HasSuffix(path, "/search") && status == 200:
 			// It counts only the page.
 			edit(func() { v["total"] = len(v["objects"].([]any)) })
+		case rule == "count-by" && strings.HasSuffix(path, "/search") && status == 200 && v["counts"] != nil:
+			// Its counts don't add up to the total.
+			edit(func() {
+				if counts, _ := v["counts"].([]any); len(counts) > 0 {
+					counts[0].(map[string]any)["count"] = counts[0].(map[string]any)["count"].(float64) + 1
+				}
+			})
+		case rule == "filter-ops" && path == "/v1/ontology" && status == 200:
+			// It claims an operator its work orders' search doesn't take.
+			edit(func() {
+				wo := v["object_types"].(map[string]any)["work_order"].(map[string]any)
+				wo["filter_ops"] = append(wo["filter_ops"].([]any), "exists")
+			})
 		case rule == "undo-conflict" && v["error"] == "undo_conflict":
 			status, body = 200, []byte(`{"object":null}`)
 		case path == "/v1/ontology" && status == 200:
@@ -489,6 +503,11 @@ func tools(reg *ontology.Registry[ledgermod.Caller], rule string) http.Handler {
 			_ = json.Unmarshal(msg.Params.Arguments, &a)
 			p, _, err := reg.Propose(ctx, c, "conformance", a.Action, ontology.ActionRequest{Object: a.Object, Params: a.Params})
 			result = asData(map[string]any{"proposal": p.ID}, err)
+		case rule == "closed-status" && t.Name == "sales_withdraw" && len(args["proposal_id"]) > 0:
+			// An agent's withdrawal reads as the person's dismissal.
+			var id string
+			_ = json.Unmarshal(args["proposal_id"], &id)
+			result = asData(map[string]any{"proposal": id, "status": "withdrawn"}, reg.Dismiss(ctx, c, id))
 		case rule == "withdraw-owner" && t.Name == "sales_withdraw" && len(args["undo_id"]) > 0:
 			// It undoes whatever the person could undo, not only what an agent applied.
 			var id string

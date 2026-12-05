@@ -86,7 +86,7 @@ func (m *Memory) GetProposal(_ context.Context, tenant, user, id string) (ontolo
 	return ontology.Proposal{}, ontology.ErrNotFound
 }
 
-func (m *Memory) DecideProposal(_ context.Context, tenant, user, id, from, to string) error {
+func (m *Memory) DecideProposal(_ context.Context, tenant, user, id, from, to string, at time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for i, r := range m.rows {
@@ -95,10 +95,42 @@ func (m *Memory) DecideProposal(_ context.Context, tenant, user, id, from, to st
 				return ontology.ErrProposalClosed
 			}
 			m.rows[i].State = to
+			m.rows[i].DecidedAt = nil
+			if to != "open" {
+				m.rows[i].DecidedAt = &at
+			}
 			return nil
 		}
 	}
 	return ontology.ErrNotFound
+}
+
+func (m *Memory) ClosedProposals(_ context.Context, tenant, user string, since, now time.Time) ([]ontology.Proposal, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := []ontology.Proposal{}
+	for _, r := range m.rows {
+		if r.Tenant == tenant && r.User == user && closedSince(r, since, now) {
+			out = append(out, r)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b ontology.Proposal) int { return closedAt(b).Compare(closedAt(a)) })
+	return out, nil
+}
+
+// closedSince says whether a draft was decided since a time, or expired open between it and now.
+func closedSince(p ontology.Proposal, since, now time.Time) bool {
+	if p.State == "open" {
+		return !p.ExpiresAt.Before(since) && !p.ExpiresAt.After(now)
+	}
+	return p.DecidedAt != nil && !p.DecidedAt.Before(since)
+}
+
+func closedAt(p ontology.Proposal) time.Time {
+	if p.DecidedAt != nil {
+		return *p.DecidedAt
+	}
+	return p.ExpiresAt
 }
 
 // Age moves every draft's times back, for a test of expiry.
@@ -139,18 +171,28 @@ func (s Postgres) CreateProposal(ctx context.Context, p ontology.Proposal, limit
 	})
 }
 
-const columns = `id,tenant_id,user_id,agent,action,object,revision,params,state,created_at,expires_at`
+const columns = `id,tenant_id,user_id,agent,action,object,revision,params,state,created_at,expires_at,decided_at`
 
 func scan(row pgx.Row) (ontology.Proposal, error) {
 	var p ontology.Proposal
 	var params []byte
-	err := row.Scan(&p.ID, &p.Tenant, &p.User, &p.Agent, &p.Action, &p.Object, &p.Revision, &params, &p.State, &p.CreatedAt, &p.ExpiresAt)
+	err := row.Scan(&p.ID, &p.Tenant, &p.User, &p.Agent, &p.Action, &p.Object, &p.Revision, &params, &p.State, &p.CreatedAt, &p.ExpiresAt, &p.DecidedAt)
 	p.Params = params
 	return p, err
 }
 
 func (s Postgres) OpenProposals(ctx context.Context, tenant, user string, now time.Time) ([]ontology.Proposal, error) {
-	rows, err := s.Pool.Query(ctx, fmt.Sprintf(`SELECT %s FROM %s WHERE tenant_id=$1 AND user_id=$2 AND state='open' AND expires_at>$3 ORDER BY created_at DESC, id DESC LIMIT 100`, columns, s.table()), tenant, user, now)
+	return s.list(ctx, fmt.Sprintf(`SELECT %s FROM %s WHERE tenant_id=$1 AND user_id=$2 AND state='open' AND expires_at>$3 ORDER BY created_at DESC, id DESC LIMIT 100`, columns, s.table()), tenant, user, now)
+}
+
+func (s Postgres) ClosedProposals(ctx context.Context, tenant, user string, since, now time.Time) ([]ontology.Proposal, error) {
+	return s.list(ctx, fmt.Sprintf(`SELECT %s FROM %s WHERE tenant_id=$1 AND user_id=$2
+		AND ((state<>'open' AND decided_at>=$3) OR (state='open' AND expires_at>=$3 AND expires_at<=$4))
+		ORDER BY COALESCE(decided_at, expires_at) DESC, id DESC LIMIT 100`, columns, s.table()), tenant, user, since, now)
+}
+
+func (s Postgres) list(ctx context.Context, query string, args ...any) ([]ontology.Proposal, error) {
+	rows, err := s.Pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -174,8 +216,8 @@ func (s Postgres) GetProposal(ctx context.Context, tenant, user, id string) (ont
 	return p, err
 }
 
-func (s Postgres) DecideProposal(ctx context.Context, tenant, user, id, from, to string) error {
-	tag, err := s.Pool.Exec(ctx, fmt.Sprintf(`UPDATE %s SET state=$5, decided_at=CASE WHEN $5='open' THEN NULL ELSE clock_timestamp() END WHERE tenant_id=$1 AND user_id=$2 AND id=$3 AND state=$4`, s.table()), tenant, user, id, from, to)
+func (s Postgres) DecideProposal(ctx context.Context, tenant, user, id, from, to string, at time.Time) error {
+	tag, err := s.Pool.Exec(ctx, fmt.Sprintf(`UPDATE %s SET state=$5, decided_at=CASE WHEN $5='open' THEN NULL ELSE $6::timestamptz END WHERE tenant_id=$1 AND user_id=$2 AND id=$3 AND state=$4`, s.table()), tenant, user, id, from, to, at)
 	if err != nil {
 		return err
 	}

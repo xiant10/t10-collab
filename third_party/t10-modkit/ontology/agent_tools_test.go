@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -120,12 +121,12 @@ func TestVariantsAndDescriptions(t *testing.T) {
 	w.m.SetStakeholderType(partner, "partner")
 	contact := w.m.AddStakeholder(w.rep, w.account, "Zhao", "13700000000", map[string]string{"tier": "stray"})
 
-	out, _ := w.tool("sales_describe", w.rep, map[string]any{})
+	out, _ := w.tool("sales_describe", w.rep, map[string]any{"types": []string{"stakeholder", "deal"}})
 	d := toolData(t, out)
-	if d["tool_prefix"] != "sales" || get(d, "object_types", "stakeholder", "variant_by") != "type" ||
-		get(d, "tenant", "object_types", "stakeholder", "properties", "tier", "variant") != "partner" ||
-		get(d, "tenant", "object_types", "stakeholder", "properties", "tier", "description") != "The partner's tier with us." ||
-		get(d, "object_types", "deal", "text_search") == nil {
+	if d["tool_prefix"] != "sales" || get(d, "types", "stakeholder", "variant_by") != "type" ||
+		get(d, "types", "stakeholder", "properties", "tier", "variant") != "partner" ||
+		get(d, "types", "stakeholder", "properties", "tier", "description") != "The partner's tier with us." ||
+		get(d, "types", "deal", "text_search") == nil {
 		t.Fatalf("describe: %s", toolText(out))
 	}
 	if got := get(w.call("GET", "/v1/objects/stakeholder/"+partner, w.as(w.rep), nil).body, "properties", "tier"); got != "gold" {
@@ -181,10 +182,10 @@ func TestCheckRefusesBadTextSearchAndVariants(t *testing.T) {
 
 func TestAnyTypeRefFilter(t *testing.T) {
 	props := map[string]ontology.Property{"about": {Type: ontology.Ref, To: ontology.AnyType}}
-	if _, e := ontology.DecodeSearch([]byte(`{"filter":{"property":"about","op":"eq","value":"sales:deal:d1"}}`), props, ontology.Sort{}, true, nil); e != nil {
+	if _, e := ontology.DecodeSearch([]byte(`{"filter":{"property":"about","op":"eq","value":"sales:deal:d1"}}`), props, ontology.SearchRules{Agent: true}); e != nil {
 		t.Fatalf("eq on a ref to any type: %v", e)
 	}
-	if _, e := ontology.DecodeSearch([]byte(`{"filter":{"property":"about","op":"eq","value":"deal d1"}}`), props, ontology.Sort{}, true, nil); e == nil || e.Code != "invalid_request" {
+	if _, e := ontology.DecodeSearch([]byte(`{"filter":{"property":"about","op":"eq","value":"deal d1"}}`), props, ontology.SearchRules{Agent: true}); e == nil || e.Code != "invalid_request" {
 		t.Fatalf("a value that isn't a reference: %v", e)
 	}
 }
@@ -325,5 +326,179 @@ func TestActivityAndWithdraw(t *testing.T) {
 	}
 	if out, isErr := w.toolAs(agent, "sales_withdraw", w.rep, map[string]any{}); !isErr || !strings.HasPrefix(toolText(out), "invalid_arguments") {
 		t.Fatalf("neither ID: %v", out)
+	}
+}
+
+// _activity reports how drafts ended in the last 7 days, and _withdraw closes
+// a draft as withdrawn, apart from the person's own dismissal.
+func TestActivityReportsClosedDrafts(t *testing.T) {
+	w := newWorld(t)
+	ref := dealRef(w.deal)
+	agent := grantOf("sales:read", "sales:propose", "sales:act")
+	draft := func(title string) string {
+		t.Helper()
+		out, isErr := w.toolAs(agent, "sales_propose", w.rep, map[string]any{"action": "ticket.send", "object": ref, "params": map[string]any{"title": title}})
+		if isErr {
+			t.Fatal(toolText(out))
+		}
+		return toolData(t, out)["proposal"].(string)
+	}
+	unanswered := draft("Unanswered")
+	longAgo := draft("Long ago")
+	w.call("POST", "/v1/proposals/"+longAgo+"/dismiss", w.as(w.rep), nil).want(t, 200, "")
+	w.clock.add(9 * 24 * time.Hour)
+	confirmed, dismissed, withdrawn := draft("Confirmed"), draft("Dismissed"), draft("Withdrawn")
+	w.call("POST", "/v1/proposals/"+confirmed+"/confirm", w.as(w.rep), map[string]any{}).want(t, 200, "")
+	w.clock.add(time.Minute)
+	w.call("POST", "/v1/proposals/"+dismissed+"/dismiss", w.as(w.rep), nil).want(t, 200, "")
+	w.clock.add(time.Minute)
+	out, isErr := w.toolAs(agent, "sales_withdraw", w.rep, map[string]any{"proposal_id": withdrawn})
+	if isErr || toolData(t, out)["status"] != "withdrawn" {
+		t.Fatalf("withdraw: %v", out)
+	}
+
+	out, _ = w.toolAs(agent, "sales_activity", w.rep, map[string]any{})
+	act := toolData(t, out)
+	if len(act["drafts"].([]any)) != 0 {
+		t.Fatalf("no draft is open: %v", act["drafts"])
+	}
+	var got []string
+	for _, e := range act["closed"].([]any) {
+		e := e.(map[string]any)
+		if e["closed_at"] == nil || e["title"] != "Line 2 upgrade" {
+			t.Errorf("closed entry without its time or title: %v", e)
+		}
+		got = append(got, e["id"].(string)+":"+e["status"].(string))
+	}
+	want := []string{withdrawn + ":withdrawn", dismissed + ":dismissed", confirmed + ":confirmed", unanswered + ":expired"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("closed, newest first:\n got  %v\n want %v", got, want)
+	}
+	// Nobody else's.
+	out, _ = w.toolAs(agent, "sales_activity", w.rival, map[string]any{})
+	if a := toolData(t, out); len(a["closed"].([]any)) != 0 {
+		t.Fatalf("rival's closed drafts: %v", a["closed"])
+	}
+}
+
+// Describe answers an index, or the types asked for with the tenant layer
+// folded in, in one language when asked.
+func TestAgentDescribe(t *testing.T) {
+	w := newWorld(t)
+	index := toolData(t, first(w.tool("sales_describe", w.rep, map[string]any{})))
+	types := index["types"].(map[string]any)
+	if len(types) != 6 || index["actions"] != nil || index["tenant"] != nil || index["object_types"] != nil {
+		t.Fatalf("index: %v", index)
+	}
+	deal := types["deal"].(map[string]any)
+	if deal["label"] != "Deal" || deal["description"] == nil || deal["properties"] != nil ||
+		!slices.Equal(texts(deal["actions"]), []string{"deal.set_stage", "record.add", "ticket.send"}) {
+		t.Fatalf("an indexed type: %v", deal)
+	}
+	if !slices.Equal(texts(get(index, "types", "stakeholder", "actions")), []string{"stakeholder.brief", "stakeholder.create"}) {
+		t.Fatalf("a type's actions include the one that creates it: %v", get(index, "types", "stakeholder", "actions"))
+	}
+
+	// One type: only it, its actions, the tenant layer in it.
+	d := toolData(t, first(w.tool("sales_describe", w.rep, map[string]any{"types": []string{"deal"}})))
+	if get(d, "types", "deal", "properties") == nil || len(d["types"].(map[string]any)) != 1 {
+		t.Fatalf("one type: %v", d["types"])
+	}
+	if !slices.Equal(sortedKeysOf(d["actions"]), []string{"deal.set_stage", "record.add", "ticket.send"}) {
+		t.Fatalf("its actions: %v", sortedKeysOf(d["actions"]))
+	}
+	if d["tenant"] != nil || d["revision"] != float64(3) {
+		t.Fatalf("revision and no tenant key: %v %v", d["revision"], d["tenant"])
+	}
+	if !reflect.DeepEqual(get(d, "types", "deal", "properties", "stage", "values"), toAny(pack.Stages)) ||
+		len(get(d, "types", "deal", "properties", "stage", "value_info").([]any)) != 5 ||
+		len(get(d, "types", "deal", "transitions", "stage").([]any)) == 0 ||
+		get(d, "types", "deal", "links", "stakeholders", "properties", "role", "values") == nil {
+		t.Fatalf("the tenant layer folded in: %v", get(d, "types", "deal"))
+	}
+	if !reflect.DeepEqual(get(d, "actions", "record.add", "params", "kind", "values"), toAny(pack.Kinds)) || get(d, "actions", "record.add", "tier") != "undoable" {
+		t.Fatalf("a pack's kinds on the action: %v", get(d, "actions", "record.add"))
+	}
+	if !slices.Contains(texts(get(d, "types", "deal", "filter_ops")), "exists") || get(d, "types", "deal", "count_by") != true {
+		t.Fatalf("how the type is searched: %v", get(d, "types", "deal"))
+	}
+
+	// One language.
+	zh := first(w.tool("sales_describe", w.rep, map[string]any{"types": []string{"deal"}, "language": "zh"}))
+	if strings.Contains(toolText(zh), "label_zh") || strings.Contains(toolText(zh), "name_zh") ||
+		get(toolData(t, zh), "types", "deal", "label") != "商机项目" || get(toolData(t, zh), "actions", "deal.set_stage", "label") != "推进阶段" {
+		t.Fatalf("zh: %s", toolText(zh))
+	}
+	en := first(w.tool("sales_describe", w.rep, map[string]any{"types": []string{"deal"}, "language": "en"}))
+	if strings.Contains(toolText(en), "label_zh") || get(toolData(t, en), "types", "deal", "label") != "Deal" {
+		t.Fatalf("en: %s", toolText(en))
+	}
+	if info := get(toolData(t, en), "types", "deal", "properties", "stage", "value_info").([]any); info[0].(map[string]any)["label"] != "Lead" {
+		t.Fatalf("en value labels: %v", info)
+	}
+	// The descriptor route is untouched.
+	if raw := w.call("GET", "/v1/ontology", w.as(w.rep), nil).raw; !strings.Contains(raw, `"tenant"`) || !strings.Contains(raw, "label_zh") {
+		t.Fatal("the descriptor route changed shape")
+	}
+
+	for args, code := range map[string]string{
+		`{"types":["invoice"]}`: "unknown_type",
+		`{"types":[]}`:          "invalid_arguments",
+		`{"language":"fr"}`:     "invalid_arguments",
+		`{"types":"deal"}`:      "invalid_arguments",
+		`{"type":["deal"]}`:     "invalid_arguments",
+	} {
+		var a map[string]any
+		_ = json.Unmarshal([]byte(args), &a)
+		out, isErr := w.tool("sales_describe", w.rep, a)
+		if !isErr || !strings.HasPrefix(toolText(out), code) {
+			t.Errorf("%s: %s", args, toolText(out))
+		}
+	}
+	out, _ := w.tool("sales_describe", w.rep, map[string]any{"types": []string{"invoice"}})
+	if !strings.Contains(toolText(out), `"allowed":["account","deal","item","record","stakeholder","ticket"]`) {
+		t.Errorf("unknown type lists the known: %s", toolText(out))
+	}
+}
+
+func sortedKeysOf(v any) []string {
+	m, _ := v.(map[string]any)
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// The tool list, with describe's new inputs, is the same whatever the tenants hold.
+func TestToolListIsTheSameForEveryTenant(t *testing.T) {
+	w := newWorld(t)
+	before, _ := json.Marshal(toolList(w))
+	p := pack
+	p.Stages = append(slices.Clone(pack.Stages), "复盘")
+	p.Kinds = append(slices.Clone(pack.Kinds), "电话")
+	w.m.SetPack("t1", p)
+	w.m.SetPack("t3", otherPack)
+	after, _ := json.Marshal(toolList(w))
+	if string(before) != string(after) {
+		t.Fatalf("the tool list changed with a tenant's pack:\n%s\n%s", before, after)
+	}
+}
+
+func toolList(w *world) []any {
+	var out []any
+	for _, tool := range w.m.Registry.Tools() {
+		out = append(out, tool.Tool)
+	}
+	return out
+}
+
+// Harnesses show a tool's description in full, so each stays short.
+func TestToolDescriptionsAreShort(t *testing.T) {
+	for _, tool := range ledgermod.New(time.Now).Registry.Tools() {
+		if n := len(tool.Description); n > 1000 {
+			t.Errorf("%s's description is %d bytes", tool.Name, n)
+		}
 	}
 }

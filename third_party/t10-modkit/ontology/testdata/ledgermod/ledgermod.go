@@ -23,6 +23,7 @@ import (
 
 	"github.com/xiant10/t10-modkit/ontology"
 	"github.com/xiant10/t10-modkit/ontology/proposals"
+	"github.com/xiant10/t10-modkit/ontology/search"
 	"github.com/xiant10/t10-modkit/ontology/undo"
 )
 
@@ -444,9 +445,9 @@ func (m *Module) recordFacts(r *Record) map[string]any {
 	return props
 }
 
-// search runs a query over rows in memory: the caller's scope first, then the
+// searchRows runs a query over rows in memory: the caller's scope first, then the
 // filter, then sort and page.
-func search[R any](rows []R, id func(R) string, facts func(R) map[string]any, q ontology.Query) []R {
+func searchRows[R any](rows []R, id func(R) string, facts func(R) map[string]any, q ontology.Query) []R {
 	var out []R
 	for _, r := range rows {
 		if (q.Filter == nil || match(*q.Filter, facts(r))) && matchText(q, facts(r)) {
@@ -493,31 +494,9 @@ func search[R any](rows []R, id func(R) string, facts func(R) map[string]any, q 
 	return out
 }
 
-func match(f ontology.Filter, facts map[string]any) bool {
-	if f.And != nil {
-		for _, sub := range f.And {
-			if !match(sub, facts) {
-				return false
-			}
-		}
-		return true
-	}
-	v := facts[f.Property]
-	switch f.Op {
-	case ontology.Eq:
-		return compare(v, f.Value) == 0
-	case ontology.In:
-		return slices.ContainsFunc(f.Value.([]any), func(x any) bool { return compare(v, x) == 0 })
-	case ontology.Lt:
-		return v != nil && compare(v, f.Value) < 0
-	case ontology.Gt:
-		return v != nil && compare(v, f.Value) > 0
-	case ontology.Contains:
-		s, _ := v.(string)
-		return strings.Contains(s, f.Value.(string))
-	}
-	return false
-}
+// match is the shared search's, so the stub answers each operator as the
+// contract says.
+func match(f ontology.Filter, facts map[string]any) bool { return search.Match(f, facts) }
 
 func compare(a, b any) int {
 	switch x := a.(type) {
@@ -580,7 +559,7 @@ func (m *Module) declare() {
 					rows = append(rows, a)
 				}
 			}
-			return search(rows, func(a *Account) string { return a.ID }, func(a *Account) map[string]any { return map[string]any{"name": a.Name} }, q), nil
+			return searchRows(rows, func(a *Account) string { return a.ID }, func(a *Account) map[string]any { return map[string]any{"name": a.Name} }, q), nil
 		},
 		Get: func(_ context.Context, c Caller, id string) (*Account, error) {
 			defer m.locked()()
@@ -623,7 +602,7 @@ func (m *Module) declare() {
 					rows = append(rows, s)
 				}
 			}
-			return search(rows, func(s *Stakeholder) string { return s.ID }, m.stakeholderFacts, q), nil
+			return searchRows(rows, func(s *Stakeholder) string { return s.ID }, m.stakeholderFacts, q), nil
 		},
 		Get: func(_ context.Context, c Caller, id string) (*Stakeholder, error) {
 			defer m.locked()()
@@ -651,6 +630,7 @@ func (m *Module) declare() {
 			"notes":   {Type: ontology.Text},
 		},
 		TextSearch: []string{"name"},
+		Ops:        search.All,
 		Links: map[string]ontology.Link{
 			"stakeholders": {To: "sales:stakeholder", Many: true, Properties: map[string]ontology.Property{"role": {Type: ontology.Enum}}},
 			"records":      {To: "sales:record", Many: true},
@@ -668,7 +648,7 @@ func (m *Module) declare() {
 					rows = append(rows, d)
 				}
 			}
-			return search(rows, func(d *Deal) string { return d.ID }, m.dealFacts, q), nil
+			return searchRows(rows, func(d *Deal) string { return d.ID }, m.dealFacts, q), nil
 		},
 		Count: func(_ context.Context, c Caller, q ontology.Query, limit int) (int, error) {
 			defer m.locked()()
@@ -679,7 +659,7 @@ func (m *Module) declare() {
 				}
 			}
 			q.Limit = limit
-			return min(len(search(rows, func(d *Deal) string { return d.ID }, m.dealFacts, q)), limit), nil
+			return min(len(searchRows(rows, func(d *Deal) string { return d.ID }, m.dealFacts, q)), limit), nil
 		},
 		Get: func(_ context.Context, c Caller, id string) (*Deal, error) {
 			defer m.locked()()
@@ -756,7 +736,7 @@ func (m *Module) declare() {
 					rows = append(rows, r)
 				}
 			}
-			return search(rows, func(r *Record) string { return r.ID }, func(r *Record) map[string]any {
+			return searchRows(rows, func(r *Record) string { return r.ID }, func(r *Record) map[string]any {
 				f := m.recordFacts(r)
 				f["at"] = r.At
 				return f
@@ -787,7 +767,7 @@ func (m *Module) declare() {
 					rows = append(rows, it)
 				}
 			}
-			return search(rows, func(it *Item) string { return it.ID }, func(it *Item) map[string]any {
+			return searchRows(rows, func(it *Item) string { return it.ID }, func(it *Item) map[string]any {
 				return map[string]any{"title": it.Title, "deadline": it.Deadline}
 			}, q), nil
 		},
@@ -815,7 +795,7 @@ func (m *Module) declare() {
 					rows = append(rows, t)
 				}
 			}
-			return search(rows, func(t *Ticket) string { return t.ID }, func(t *Ticket) map[string]any { return map[string]any{"title": t.Title} }, q), nil
+			return searchRows(rows, func(t *Ticket) string { return t.ID }, func(t *Ticket) map[string]any { return map[string]any{"title": t.Title} }, q), nil
 		},
 		Get: func(_ context.Context, c Caller, id string) (*Ticket, error) {
 			defer m.locked()()
@@ -852,8 +832,8 @@ func matchText(q ontology.Query, facts map[string]any) bool {
 }
 
 func touches(f ontology.Filter, props ...string) bool {
-	if f.And != nil {
-		return slices.ContainsFunc(f.And, func(sub ontology.Filter) bool { return touches(sub, props...) })
+	if f.And != nil || f.Or != nil {
+		return slices.ContainsFunc(append(slices.Clone(f.And), f.Or...), func(sub ontology.Filter) bool { return touches(sub, props...) })
 	}
 	return slices.Contains(props, f.Property)
 }

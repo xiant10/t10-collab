@@ -1005,16 +1005,16 @@ func TestToolList(t *testing.T) {
 
 func TestToolsReadWithMaskingAndNoProbing(t *testing.T) {
 	w := newWorld(t)
-	out, isErr := w.tool("sales_describe", w.rep, map[string]any{})
+	out, isErr := w.tool("sales_describe", w.rep, map[string]any{"types": []string{"deal", "record", "stakeholder"}})
 	if isErr {
 		t.Fatal(toolText(out))
 	}
 	d := toolData(t, out)
-	if get(d, "action_types", "deal.set_discount") != nil || len(d["restricted"].([]any)) != 0 || get(d, "action_types", "record.add") == nil {
-		t.Fatalf("describe leaves never actions in: %v", d["action_types"])
+	if get(d, "actions", "deal.set_discount") != nil || d["restricted"] != nil || get(d, "actions", "record.add") == nil {
+		t.Fatalf("describe leaves never actions in: %v", d["actions"])
 	}
-	if !reflect.DeepEqual(get(d, "tenant", "object_types", "deal", "values", "stage"), toAny(pack.Stages)) ||
-		get(d, "tenant", "object_types", "stakeholder", "properties", "F", "sensitivity") != "personal" {
+	if !reflect.DeepEqual(get(d, "types", "deal", "properties", "stage", "values"), toAny(pack.Stages)) ||
+		get(d, "types", "stakeholder", "properties", "F", "sensitivity") != "personal" {
 		t.Fatal("describe lacks the tenant's own stages and fields")
 	}
 
@@ -1124,8 +1124,8 @@ func TestToolsAutoApply(t *testing.T) {
 
 	// Describe says which actions this agent may apply.
 	applies := func(ctx context.Context, action string) any {
-		out, _ := run(ctx, "sales_describe", map[string]any{})
-		return get(toolData(t, out), "action_types", action, "agent_applies")
+		out, _ := run(ctx, "sales_describe", map[string]any{"types": []string{"deal", "record"}})
+		return get(toolData(t, out), "actions", action, "agent_applies")
 	}
 	if applies(plain, "record.add") != true || applies(plain, "deal.set_stage") != false {
 		t.Fatalf("without sales:apply: record.add %v, deal.set_stage %v", applies(plain, "record.add"), applies(plain, "deal.set_stage"))

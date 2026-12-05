@@ -34,7 +34,13 @@ var approval = with(followup, map[string]any{
 
 func transitionsOfState(t *testing.T, d map[string]any) []map[string]any {
 	t.Helper()
-	item := d["tenant"].(map[string]any)["object_types"].(map[string]any)["work_item"].(map[string]any)
+	// The agent's describe folds the tenant layer into the type; the descriptor keeps it apart.
+	var item map[string]any
+	if types, ok := d["types"].(map[string]any); ok {
+		item = types["work_item"].(map[string]any)
+	} else {
+		item = d["tenant"].(map[string]any)["object_types"].(map[string]any)["work_item"].(map[string]any)
+	}
 	var out []map[string]any
 	for _, raw := range item["transitions"].(map[string]any)["state"].([]any) {
 		out = append(out, raw.(map[string]any))
@@ -46,7 +52,7 @@ func TestStepsAreTransitionsOfState(t *testing.T) {
 	h := newHarness(t)
 	h.types()
 	ts := h.mcpServer()
-	d := call(t, ts.URL, "agent-assistant", "work_describe", map[string]any{}).data
+	d := call(t, ts.URL, "agent-assistant", "work_describe", map[string]any{"types": []string{"work_item"}}).data
 	var deliver map[string]any
 	for _, tr := range transitionsOfState(t, d) {
 		if tr["id"] == "deliver" {
@@ -56,10 +62,7 @@ func TestStepsAreTransitionsOfState(t *testing.T) {
 	if deliver == nil || deliver["variant"] != "sales.presales" || deliver["to"] != "delivered" || !slices.Equal(strs(deliver["from"]), []string{"accepted"}) {
 		t.Fatalf("deliver: %v", deliver)
 	}
-	if actions, _ := d["tenant"].(map[string]any)["action_types"].(map[string]any); actions["work_item.move"] != nil {
-		t.Errorf("move still takes tenant values: %v", actions["work_item.move"])
-	}
-	move := d["action_types"].(map[string]any)["work_item.move"].(map[string]any)["params"].(map[string]any)["move"].(map[string]any)
+	move := d["actions"].(map[string]any)["work_item.move"].(map[string]any)["params"].(map[string]any)["move"].(map[string]any)
 	if move["transition"] != "state" || move["label"] != nil {
 		t.Errorf("move = %v", move)
 	}
@@ -110,7 +113,7 @@ func TestAStepClosedToAssistants(t *testing.T) {
 	if !strings.Contains(got.text, `"open":{"move":["cancel"]}`) {
 		t.Fatalf("work_get: %s", got.text)
 	}
-	for _, tr := range transitionsOfState(t, call(t, ts.URL, "agent-assistant", "work_describe", map[string]any{}).data) {
+	for _, tr := range transitionsOfState(t, call(t, ts.URL, "agent-assistant", "work_describe", map[string]any{"types": []string{"work_item"}}).data) {
 		if tr["id"] == "approve" {
 			t.Fatal("work_describe names a step closed to assistants")
 		}

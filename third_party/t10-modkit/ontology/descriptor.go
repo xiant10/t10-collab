@@ -133,6 +133,12 @@ type ObjectTypeInfo struct {
 	// Transitions are the declared changes of its enum properties, by
 	// property: a fixed lifecycle in the core. A tenant layer may add more.
 	Transitions map[string][]Transition `json:"transitions,omitempty"`
+	// FilterOps are the filter operators and combinations its search takes:
+	// BaseOps, and those of ExtraOps the module declared in ObjectType.Ops.
+	FilterOps []Op `json:"filter_ops"`
+	// CountBy says a search on it may count by value: it has a Count and
+	// takes exists, which counts the objects with no value.
+	CountBy bool `json:"count_by,omitempty"`
 }
 
 // ActionTypeInfo is an action type as the descriptor shows it.

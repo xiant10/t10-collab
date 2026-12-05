@@ -87,6 +87,9 @@ type SearchAnswer struct {
 	// MaxTotal; TotalCapped says there are more.
 	Total       int  `json:"total"`
 	TotalCapped bool `json:"total_capped"`
+	// Counts are the matches by each value of the search's count_by, only
+	// when it has one.
+	Counts []ValueCount `json:"counts,omitempty"`
 }
 
 // MaxTotal is where a search's total stops counting.
@@ -510,9 +513,24 @@ func (r *Registry[C]) Search(ctx context.Context, c C, objectType string, body [
 		return SearchAnswer{}, e
 	}
 	props := d.Properties(objectType)
-	q, e := DecodeSearch(body, props, t.defaultSort, IsAgent(ctx), t.info.TextSearch)
+	q, e := DecodeSearch(body, props, SearchRules{DefaultSort: t.defaultSort, Agent: IsAgent(ctx), TextSearch: t.info.TextSearch,
+		Ops: t.ops, User: r.opts.Who(c).User, CountBy: t.info.CountBy})
 	if e != nil {
 		return SearchAnswer{}, e
+	}
+	if q.Limit == 0 {
+		// Only the counts: no page, and a total with them.
+		out := SearchAnswer{Objects: []ObjectAnswer{}}
+		var err error
+		if out.Total, err = r.count(ctx, c, t, q); err != nil {
+			return SearchAnswer{}, r.asError(err)
+		}
+		if out.Counts, err = r.countBy(ctx, c, t, q, props[q.CountBy]); err != nil {
+			return SearchAnswer{}, r.asError(err)
+		}
+		out.TotalCapped = out.Total > MaxTotal
+		out.Total = min(out.Total, MaxTotal)
+		return out, nil
 	}
 	rows, err := t.search(ctx, c, q)
 	if err != nil {
@@ -545,8 +563,55 @@ func (r *Registry[C]) Search(ctx context.Context, c C, objectType string, body [
 	} else if out.Total, err = r.count(ctx, c, t, q); err != nil {
 		return SearchAnswer{}, r.asError(err)
 	}
+	if q.CountBy != "" {
+		if out.Counts, err = r.countBy(ctx, c, t, q, props[q.CountBy]); err != nil {
+			return SearchAnswer{}, r.asError(err)
+		}
+	}
 	out.TotalCapped = out.Total > MaxTotal
 	out.Total = min(out.Total, MaxTotal)
+	return out, nil
+}
+
+// ValueCount is how many matches of a search have one value of its count_by
+// property, Value nil for those with none. Count stops at MaxTotal, with Capped.
+type ValueCount struct {
+	Value  any  `json:"value"`
+	Count  int  `json:"count"`
+	Capped bool `json:"capped,omitempty"`
+}
+
+// countBy counts a search's matches by each value of its count_by property,
+// and those with no value, through the type's Count, leaving out values with
+// none. DecodeSearch has checked that the type can count and takes exists.
+func (r *Registry[C]) countBy(ctx context.Context, c C, t *objectEntry[C], q Query, p Property) ([]ValueCount, error) {
+	conds := []Filter{}
+	for _, v := range CountValues(p) {
+		conds = append(conds, Filter{Property: q.CountBy, Op: Eq, Value: v})
+	}
+	conds = append(conds, Filter{Property: q.CountBy, Op: Exists, Value: false})
+	out := []ValueCount{}
+	for _, cond := range conds {
+		sub := q
+		sub.After = nil
+		if q.Filter == nil {
+			sub.Filter = &cond
+		} else {
+			sub.Filter = &Filter{And: []Filter{*q.Filter, cond}}
+		}
+		n, err := t.count(ctx, c, sub, MaxTotal+1)
+		if err != nil {
+			return nil, err
+		}
+		if n == 0 {
+			continue
+		}
+		vc := ValueCount{Value: cond.Value, Count: min(n, MaxTotal), Capped: n > MaxTotal}
+		if cond.Op == Exists {
+			vc.Value = nil
+		}
+		out = append(out, vc)
+	}
 	return out, nil
 }
 
@@ -1272,24 +1337,57 @@ func (r *Registry[C]) Confirm(ctx context.Context, c C, id string, body ConfirmR
 		}
 	}
 	who := r.opts.Who(c)
-	if err := r.opts.Proposals.DecideProposal(ctx, who.Tenant, who.User, id, "open", "confirmed"); err != nil {
+	if err := r.opts.Proposals.DecideProposal(ctx, who.Tenant, who.User, id, "open", "confirmed", r.opts.Now()); err != nil {
 		return ApplyAnswer{}, r.asError(err)
 	}
 	out, err := r.Apply(ctx, c, p.Action, req, Input{Via: "proposal", Agent: p.Agent, ProposalID: p.ID, IdempotencyKey: "proposal:" + p.ID})
 	if err != nil {
-		_ = r.opts.Proposals.DecideProposal(context.WithoutCancel(ctx), who.Tenant, who.User, id, "confirmed", "open")
+		_ = r.opts.Proposals.DecideProposal(context.WithoutCancel(ctx), who.Tenant, who.User, id, "confirmed", "open", r.opts.Now())
 		return ApplyAnswer{}, err
 	}
 	return out, nil
 }
 
-// Dismiss closes a draft with no other effect.
+// Dismiss closes a draft for the person, with no other effect.
 func (r *Registry[C]) Dismiss(ctx context.Context, c C, id string) error {
+	return r.closeProposal(ctx, c, id, "dismissed")
+}
+
+// Withdraw closes a draft as an agent taking it back, so the person's own
+// dismissal stays distinct.
+func (r *Registry[C]) Withdraw(ctx context.Context, c C, id string) error {
+	return r.closeProposal(ctx, c, id, "withdrawn")
+}
+
+func (r *Registry[C]) closeProposal(ctx context.Context, c C, id, state string) error {
 	if _, err := r.openProposal(ctx, c, id); err != nil {
 		return err
 	}
 	who := r.opts.Who(c)
-	return r.opts.Proposals.DecideProposal(ctx, who.Tenant, who.User, id, "open", "dismissed")
+	return r.opts.Proposals.DecideProposal(ctx, who.Tenant, who.User, id, "open", state, r.opts.Now())
+}
+
+// ClosedWindow is how far back <prefix>_activity reports closed drafts.
+const ClosedWindow = 7 * 24 * time.Hour
+
+// ClosedProposals are the caller's drafts closed in the last ClosedWindow,
+// newest first, each with State expired for an open one past its expiry.
+func (r *Registry[C]) ClosedProposals(ctx context.Context, c C) ([]Proposal, error) {
+	if r.opts.Proposals == nil {
+		return []Proposal{}, nil
+	}
+	who := r.opts.Who(c)
+	now := r.opts.Now()
+	list, err := r.opts.Proposals.ClosedProposals(ctx, who.Tenant, who.User, now.Add(-ClosedWindow), now)
+	if err != nil {
+		return nil, r.asError(err)
+	}
+	for i, p := range list {
+		if p.State == "open" {
+			list[i].State = "expired"
+		}
+	}
+	return list, nil
 }
 
 func encodeBase64JSON(v any) string {

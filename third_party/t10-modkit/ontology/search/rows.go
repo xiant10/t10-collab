@@ -55,6 +55,21 @@ func Rows[R any](rows []R, id func(R) string, facts func(R) map[string]any, q on
 	return answer
 }
 
+// Count is how many of rows match q's filter and free text, as Rows would
+// answer them with no page, stopping at limit: a type's Count over rows in memory.
+func Count[R any](rows []R, facts func(R) map[string]any, q ontology.Query, limit int) int {
+	n := 0
+	for _, r := range rows {
+		f := facts(r)
+		if (q.Filter == nil || Match(*q.Filter, f)) && matchText(q, f) {
+			if n++; n >= limit {
+				break
+			}
+		}
+	}
+	return n
+}
+
 // Links orders a link's rows by ID and cuts them after p.After, one more than
 // p.Limit.
 func Links(rows []ontology.LinkRow, p ontology.Page) []ontology.LinkRow {
@@ -82,6 +97,7 @@ func matchText(q ontology.Query, facts map[string]any) bool {
 }
 
 // Match says whether facts pass a filter, as Where would in SQL.
+// A missing value (nil) matches ne, not_in and exists false, and nothing else.
 func Match(f ontology.Filter, facts map[string]any) bool {
 	if f.And != nil {
 		for _, sub := range f.And {
@@ -91,8 +107,19 @@ func Match(f ontology.Filter, facts map[string]any) bool {
 		}
 		return true
 	}
-	v := facts[f.Property]
+	if f.Or != nil {
+		return slices.ContainsFunc(f.Or, func(sub ontology.Filter) bool { return Match(sub, facts) })
+	}
+	v := normal(facts[f.Property])
 	switch f.Op {
+	case ontology.Ne:
+		return v == nil || Compare(v, f.Value) != 0
+	case ontology.NotIn:
+		list, _ := f.Value.([]any)
+		return v == nil || !slices.ContainsFunc(list, func(x any) bool { return Compare(v, x) == 0 })
+	case ontology.Exists:
+		set, _ := f.Value.(bool)
+		return (v != nil) == set
 	case ontology.Eq:
 		return v != nil && Compare(v, f.Value) == 0
 	case ontology.In:

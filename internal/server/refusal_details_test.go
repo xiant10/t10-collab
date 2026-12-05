@@ -147,8 +147,8 @@ func TestTaskOnlyAndTypeOnlyActionsSaySo(t *testing.T) {
 		t.Errorf("move needs %v", n)
 	}
 	// Describe shows both.
-	d := call(t, ts.URL, "agent-assistant", "work_describe", map[string]any{}).data
-	actions := d["action_types"].(map[string]any)
+	d := call(t, ts.URL, "agent-assistant", "work_describe", map[string]any{"types": []string{"work_item"}}).data
+	actions := d["actions"].(map[string]any)
 	if w := actions["work_item.set_status"].(map[string]any)["when"]; w == nil {
 		t.Error("describe shows no when on set_status")
 	}

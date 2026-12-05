@@ -3,6 +3,7 @@ package proposals_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"testing"
 	"time"
@@ -78,21 +79,60 @@ func exercise(t *testing.T, s ontology.ProposalStore) {
 	if _, err := s.GetProposal(ctx, "t2", "u1", "p_1"); !errors.Is(err, ontology.ErrNotFound) {
 		t.Fatalf("another tenant's draft: %v", err)
 	}
-	if err := s.DecideProposal(ctx, "t1", "u1", "p_1", "open", "confirmed"); err != nil {
+	if err := s.DecideProposal(ctx, "t1", "u1", "p_1", "open", "confirmed", now); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DecideProposal(ctx, "t1", "u1", "p_1", "open", "dismissed"); !errors.Is(err, ontology.ErrProposalClosed) {
+	if err := s.DecideProposal(ctx, "t1", "u1", "p_1", "open", "dismissed", now); !errors.Is(err, ontology.ErrProposalClosed) {
 		t.Fatalf("deciding twice: %v", err)
 	}
-	if err := s.DecideProposal(ctx, "t1", "u1", "p_nope", "open", "dismissed"); !errors.Is(err, ontology.ErrNotFound) {
+	if err := s.DecideProposal(ctx, "t1", "u1", "p_nope", "open", "dismissed", now); !errors.Is(err, ontology.ErrNotFound) {
 		t.Fatalf("an unknown draft: %v", err)
 	}
 	// A failed confirm reopens it.
-	if err := s.DecideProposal(ctx, "t1", "u1", "p_1", "confirmed", "open"); err != nil {
+	if err := s.DecideProposal(ctx, "t1", "u1", "p_1", "confirmed", "open", now); err != nil {
 		t.Fatal(err)
 	}
 	p, err := s.GetProposal(ctx, "t1", "u1", "p_1")
-	if err != nil || p.State != "open" || p.Agent != "agent:a" || p.Object != "sales:deal:d1" || p.Revision != 3 {
+	if err != nil || p.State != "open" || p.Agent != "agent:a" || p.Object != "sales:deal:d1" || p.Revision != 3 || p.DecidedAt != nil {
 		t.Fatalf("reopened: %+v %v", p, err)
+	}
+
+	// Closed drafts: decided since a time, or expired open between it and now.
+	week := now.Add(-7 * 24 * time.Hour)
+	if err := s.DecideProposal(ctx, "t1", "u1", "p_1", "open", "dismissed", now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DecideProposal(ctx, "t1", "u1", "p_2", "open", "withdrawn", now.Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateProposal(ctx, draft("p_long_gone", "u1", now.Add(-20*24*time.Hour)), 50, now); err != nil {
+		t.Fatal(err)
+	}
+	later := now.Add(3 * time.Hour)
+	closed, err := s.ClosedProposals(ctx, "t1", "u1", week, later)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, p := range closed {
+		got = append(got, p.ID+":"+p.State)
+	}
+	// p_old expired a day ago; p_long_gone expired before the week.
+	if fmt.Sprint(got) != "[p_2:withdrawn p_1:dismissed p_old:open]" {
+		t.Fatalf("closed, newest first: %v", got)
+	}
+	if closed[0].DecidedAt == nil || !closed[0].DecidedAt.Equal(now.Add(2*time.Hour)) {
+		t.Fatalf("decided at: %+v", closed[0])
+	}
+	if other, _ := s.ClosedProposals(ctx, "t1", "u2", week, later); len(other) != 0 {
+		t.Fatalf("someone else's closed drafts: %+v", other)
+	}
+	// A dismissal older than the window is left out.
+	if old, _ := s.ClosedProposals(ctx, "t1", "u1", now.Add(90*time.Minute), later); len(old) != 1 || old[0].ID != "p_2" {
+		t.Fatalf("since: %+v", old)
+	}
+	// A withdrawn draft can't be confirmed.
+	if err := s.DecideProposal(ctx, "t1", "u1", "p_2", "open", "confirmed", later); !errors.Is(err, ontology.ErrProposalClosed) {
+		t.Fatalf("confirming a withdrawn draft: %v", err)
 	}
 }

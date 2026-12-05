@@ -130,6 +130,10 @@ type ObjectType[C, R any] struct {
 	// Transitions declare a fixed lifecycle of its enum properties, by
 	// property, which an action's transition parameter picks from.
 	Transitions map[string][]Transition
+	// Ops are the operators of ExtraOps its Search and Count take, beside
+	// BaseOps. ontology/search takes them all (search.All). A search with
+	// another is refused before Search is called.
+	Ops []Op
 
 	// Search answers up to q.Limit+1 records in q.Sort's order after q.After,
 	// with the caller's scope applied before sorting and paging. It may refuse
@@ -232,6 +236,7 @@ type ActionType[C, R any] struct {
 type objectEntry[C any] struct {
 	info        ObjectTypeInfo
 	defaultSort Sort
+	ops         []Op
 	search      func(context.Context, C, Query) ([]any, error)
 	get         func(context.Context, C, string) (any, error)
 	view        func(context.Context, C, any) Object
@@ -277,6 +282,11 @@ func AddObject[C, R any](reg *Registry[C], t ObjectType[C, R]) {
 			reg.fail("%s: its default sort %q is sensitive, and a page's cursor carries its value", t.Name, s)
 		}
 	}
+	for _, op := range t.Ops {
+		if !slices.Contains(ExtraOps, op) {
+			reg.fail("%s: Ops holds %q, which isn't one of ne, not_in, exists and or", t.Name, op)
+		}
+	}
 	for name, p := range t.Properties {
 		if p.Sources && t.Sources == nil {
 			reg.fail("%s.%s: has sources but the type has no Sources", t.Name, name)
@@ -285,7 +295,9 @@ func AddObject[C, R any](reg *Registry[C], t ObjectType[C, R]) {
 	e := &objectEntry[C]{
 		info: ObjectTypeInfo{Label: t.Label, LabelZh: t.LabelZh, Description: t.Description, Title: t.Title,
 			Implements: nonNil(t.Implements), Properties: nonNilMap(t.Properties), Links: nonNilMap(t.Links),
-			TextSearch: t.TextSearch, VariantBy: t.VariantBy, Transitions: t.Transitions},
+			TextSearch: t.TextSearch, VariantBy: t.VariantBy, Transitions: t.Transitions,
+			FilterOps: FilterOps(t.Ops), CountBy: t.Count != nil && slices.Contains(t.Ops, Exists)},
+		ops:         slices.Clone(t.Ops),
 		defaultSort: t.DefaultSort,
 		count:       t.Count,
 		record:      fmt.Sprintf("%T", *new(R)),

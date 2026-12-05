@@ -130,11 +130,11 @@ func TestAboutAndVariants(t *testing.T) {
 	if bad := call(t, ts.URL, "agent-assistant", "work_search", map[string]any{"type": "work_item", "filter": map[string]any{"property": "about", "op": "eq", "value": "deal d1"}}); !bad.failed || !strings.HasPrefix(bad.text, "invalid_request") {
 		t.Errorf("a malformed about = %+v", bad)
 	}
-	d := call(t, ts.URL, "agent-assistant", "work_describe", map[string]any{})
-	if d.data["tool_prefix"] != "work" || d.data["object_types"].(map[string]any)["work_item"].(map[string]any)["variant_by"] != "type" {
-		t.Errorf("describe = %v", d.data["object_types"].(map[string]any)["work_item"])
+	d := call(t, ts.URL, "agent-assistant", "work_describe", map[string]any{"types": []string{"work_item"}})
+	if d.data["tool_prefix"] != "work" || d.data["types"].(map[string]any)["work_item"].(map[string]any)["variant_by"] != "type" {
+		t.Errorf("describe = %v", d.data["types"].(map[string]any)["work_item"])
 	}
-	when := d.data["tenant"].(map[string]any)["object_types"].(map[string]any)["work_item"].(map[string]any)["properties"].(map[string]any)["sales_presales__when"].(map[string]any)
+	when := d.data["types"].(map[string]any)["work_item"].(map[string]any)["properties"].(map[string]any)["sales_presales__when"].(map[string]any)
 	if when["variant"] != "sales.presales" || when["description"] != "When" {
 		t.Errorf("when = %v", when)
 	}

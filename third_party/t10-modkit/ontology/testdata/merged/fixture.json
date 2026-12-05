@@ -1,0 +1,758 @@
+{
+  "descriptor": {
+    "module": "sales",
+    "version": 2,
+    "object_types": {
+      "account": {
+        "label": "Account",
+        "label_zh": "客户单位",
+        "description": "An organisation a rep sells to. Private to its rep.",
+        "title": "name",
+        "implements": [],
+        "properties": {
+          "name": {
+            "type": "string",
+            "name": "Name",
+            "name_zh": "名称"
+          }
+        },
+        "links": {
+          "deals": {
+            "to": "sales:deal",
+            "many": true
+          }
+        },
+        "filter_ops": [
+          "eq",
+          "in",
+          "lt",
+          "gt",
+          "contains",
+          "and"
+        ]
+      },
+      "deal": {
+        "label": "Deal",
+        "label_zh": "商机项目",
+        "description": "One opportunity at an account, scored from its ledger.",
+        "title": "name",
+        "implements": [],
+        "properties": {
+          "account": {
+            "type": "ref",
+            "to": "sales:account"
+          },
+          "amount": {
+            "type": "money_fen"
+          },
+          "band": {
+            "type": "enum",
+            "values": [
+              "A",
+              "B",
+              "C"
+            ],
+            "derived": true,
+            "sources": true
+          },
+          "name": {
+            "type": "string"
+          },
+          "notes": {
+            "type": "text"
+          },
+          "score": {
+            "type": "integer",
+            "derived": true,
+            "sources": true
+          },
+          "stage": {
+            "type": "enum",
+            "derived": true,
+            "sources": true
+          }
+        },
+        "links": {
+          "items": {
+            "to": "sales:item",
+            "many": true
+          },
+          "records": {
+            "to": "sales:record",
+            "many": true
+          },
+          "stakeholders": {
+            "to": "sales:stakeholder",
+            "many": true,
+            "properties": {
+              "role": {
+                "type": "enum"
+              }
+            }
+          },
+          "tickets": {
+            "to": "sales:ticket",
+            "many": true
+          }
+        },
+        "text_search": [
+          "name"
+        ],
+        "filter_ops": [
+          "eq",
+          "in",
+          "lt",
+          "gt",
+          "contains",
+          "and",
+          "ne",
+          "not_in",
+          "exists",
+          "or"
+        ],
+        "count_by": true
+      },
+      "item": {
+        "label": "Meeting or to-do",
+        "label_zh": "日程待办",
+        "title": "title",
+        "implements": [
+          "t10:HasDeadline"
+        ],
+        "properties": {
+          "deadline": {
+            "type": "timestamp"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "links": {},
+        "filter_ops": [
+          "eq",
+          "in",
+          "lt",
+          "gt",
+          "contains",
+          "and"
+        ]
+      },
+      "record": {
+        "label": "Record",
+        "label_zh": "行动记录",
+        "description": "One fact in the ledger. Never edited; an undo writes a compensating record.",
+        "title": "summary",
+        "implements": [],
+        "properties": {
+          "at": {
+            "type": "timestamp"
+          },
+          "deal": {
+            "type": "ref",
+            "to": "sales:deal"
+          },
+          "kind": {
+            "type": "enum",
+            "values": [
+              "stage",
+              "undo"
+            ]
+          },
+          "summary": {
+            "type": "text"
+          },
+          "undoes": {
+            "type": "ref",
+            "to": "sales:record"
+          }
+        },
+        "links": {},
+        "filter_ops": [
+          "eq",
+          "in",
+          "lt",
+          "gt",
+          "contains",
+          "and"
+        ]
+      },
+      "stakeholder": {
+        "label": "Stakeholder",
+        "label_zh": "关键人",
+        "description": "A person at an account who matters to a deal.",
+        "title": "name",
+        "implements": [
+          "t10:Person"
+        ],
+        "properties": {
+          "account": {
+            "type": "ref",
+            "to": "sales:account"
+          },
+          "name": {
+            "type": "string",
+            "name": "Name",
+            "name_zh": "姓名"
+          },
+          "phone": {
+            "type": "string",
+            "sensitivity": "contact"
+          },
+          "type": {
+            "type": "enum",
+            "values": [
+              "contact",
+              "partner"
+            ],
+            "description": "Whether the person is a contact at the account or a partner who works with the rep."
+          }
+        },
+        "links": {},
+        "variant_by": "type",
+        "filter_ops": [
+          "eq",
+          "in",
+          "lt",
+          "gt",
+          "contains",
+          "and"
+        ]
+      },
+      "ticket": {
+        "label": "Ticket",
+        "label_zh": "工单",
+        "title": "title",
+        "implements": [],
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "work_item": {
+            "type": "ref",
+            "to": "collab:work_item",
+            "description": "The collab work item this ticket mirrors."
+          }
+        },
+        "links": {},
+        "filter_ops": [
+          "eq",
+          "in",
+          "lt",
+          "gt",
+          "contains",
+          "and"
+        ]
+      }
+    },
+    "action_types": {
+      "deal.set_discount": {
+        "label": "Set the discount",
+        "label_zh": "设置折扣",
+        "on": "deal",
+        "params": {
+          "percent": {
+            "type": "decimal",
+            "required": true
+          }
+        },
+        "permission": "sales:deal.discount",
+        "idempotent": false,
+        "undo": false,
+        "agent": "never"
+      },
+      "deal.set_stage": {
+        "label": "Change stage",
+        "label_zh": "推进阶段",
+        "description": "Move the deal to the company's next stage, citing the record that justifies it. Writes a stage record; the stage is recomputed from it.",
+        "on": "deal",
+        "params": {
+          "because": {
+            "type": "ref",
+            "to": "sales:record"
+          },
+          "to": {
+            "type": "enum",
+            "required": true,
+            "description": "The step to the next stage, from open.to in the deal's actions.",
+            "transition": "stage"
+          }
+        },
+        "permission": "sales:deal.update",
+        "idempotent": false,
+        "undo": false,
+        "agent": "propose"
+      },
+      "record.add": {
+        "label": "Add a record",
+        "label_zh": "记录",
+        "description": "Write one safe fact to the deal's ledger, such as a meeting held or something learned. kind is one of the company's kinds of record.",
+        "on": "deal",
+        "params": {
+          "kind": {
+            "type": "enum",
+            "required": true,
+            "label": true
+          },
+          "summary": {
+            "type": "text",
+            "required": true
+          }
+        },
+        "permission": "sales:record.add",
+        "idempotent": true,
+        "undo": true,
+        "undo_window": 86400,
+        "agent": "undoable"
+      },
+      "stakeholder.brief": {
+        "label": "Brief a partner",
+        "label_zh": "同步伙伴",
+        "description": "Tell a partner who works with the rep what changed on the account. Only for partners.",
+        "on": "stakeholder",
+        "params": {
+          "note": {
+            "type": "text",
+            "required": true
+          }
+        },
+        "permission": "sales:stakeholder.create",
+        "idempotent": false,
+        "undo": false,
+        "agent": "propose",
+        "when": {
+          "property": "type",
+          "in": [
+            "partner"
+          ]
+        }
+      },
+      "stakeholder.create": {
+        "label": "Add a person",
+        "label_zh": "新增关键人",
+        "params": {
+          "account": {
+            "type": "ref",
+            "to": "sales:account",
+            "required": true
+          },
+          "name": {
+            "type": "string",
+            "required": true
+          }
+        },
+        "permission": "sales:stakeholder.create",
+        "idempotent": false,
+        "undo": false,
+        "agent": "propose"
+      },
+      "ticket.send": {
+        "label": "Send a ticket",
+        "label_zh": "发起工单",
+        "on": "deal",
+        "params": {
+          "title": {
+            "type": "string",
+            "required": true
+          }
+        },
+        "permission": "sales:ticket.send",
+        "idempotent": false,
+        "undo": false,
+        "agent": "propose"
+      }
+    },
+    "restricted": [
+      "deal.set_discount"
+    ],
+    "interfaces": [
+      "t10:HasDeadline",
+      "t10:Person"
+    ],
+    "events": {
+      "deal.stage_changed": {
+        "on": "deal"
+      }
+    },
+    "tenant": {
+      "revision": 3,
+      "object_types": {
+        "deal": {
+          "values": {
+            "stage": [
+              "线索",
+              "商机",
+              "在跟",
+              "中标待签",
+              "交付"
+            ]
+          },
+          "value_info": {
+            "stage": [
+              {
+                "value": "线索",
+                "label": "Lead",
+                "label_zh": "线索"
+              },
+              {
+                "value": "商机",
+                "label": "Opportunity",
+                "label_zh": "商机"
+              },
+              {
+                "value": "在跟",
+                "label": "Following up",
+                "label_zh": "在跟"
+              },
+              {
+                "value": "中标待签",
+                "label": "Won, to sign",
+                "label_zh": "中标待签"
+              },
+              {
+                "value": "交付",
+                "label": "Delivery",
+                "label_zh": "交付"
+              }
+            ]
+          },
+          "transitions": {
+            "stage": [
+              {
+                "id": "商机",
+                "label": "Opportunity",
+                "label_zh": "商机",
+                "from": [
+                  "线索"
+                ],
+                "to": "商机"
+              },
+              {
+                "id": "在跟",
+                "label": "Following up",
+                "label_zh": "在跟",
+                "from": [
+                  "商机"
+                ],
+                "to": "在跟"
+              },
+              {
+                "id": "中标待签",
+                "label": "Won, to sign",
+                "label_zh": "中标待签",
+                "from": [
+                  "在跟"
+                ],
+                "to": "中标待签"
+              },
+              {
+                "id": "交付",
+                "label": "Delivery",
+                "label_zh": "交付",
+                "from": [
+                  "中标待签"
+                ],
+                "to": "交付"
+              }
+            ]
+          },
+          "links": {
+            "stakeholders": {
+              "values": {
+                "role": [
+                  "决策人",
+                  "使用人"
+                ]
+              }
+            }
+          }
+        },
+        "record": {
+          "values": {
+            "kind": [
+              "拜访",
+              "情报收集",
+              "需求挖掘"
+            ]
+          }
+        },
+        "stakeholder": {
+          "properties": {
+            "F": {
+              "type": "text",
+              "name": "Family",
+              "name_zh": "家庭",
+              "sensitivity": "personal"
+            },
+            "hobby": {
+              "type": "text",
+              "name": "Hobby",
+              "name_zh": "爱好"
+            }
+          }
+        }
+      },
+      "action_types": {
+        "record.add": {
+          "values": {
+            "kind": [
+              "拜访",
+              "情报收集",
+              "需求挖掘"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "types": {
+    "account": {
+      "properties": {
+        "name": {
+          "type": "string",
+          "name": "Name",
+          "name_zh": "名称"
+        }
+      },
+      "transitions": {}
+    },
+    "deal": {
+      "properties": {
+        "account": {
+          "type": "ref",
+          "to": "sales:account"
+        },
+        "amount": {
+          "type": "money_fen"
+        },
+        "band": {
+          "type": "enum",
+          "values": [
+            "A",
+            "B",
+            "C"
+          ],
+          "derived": true,
+          "sources": true
+        },
+        "name": {
+          "type": "string"
+        },
+        "notes": {
+          "type": "text"
+        },
+        "score": {
+          "type": "integer",
+          "derived": true,
+          "sources": true
+        },
+        "stage": {
+          "type": "enum",
+          "values": [
+            "线索",
+            "商机",
+            "在跟",
+            "中标待签",
+            "交付"
+          ],
+          "derived": true,
+          "sources": true
+        }
+      },
+      "transitions": {
+        "stage": [
+          {
+            "id": "商机",
+            "label": "Opportunity",
+            "label_zh": "商机",
+            "from": [
+              "线索"
+            ],
+            "to": "商机"
+          },
+          {
+            "id": "在跟",
+            "label": "Following up",
+            "label_zh": "在跟",
+            "from": [
+              "商机"
+            ],
+            "to": "在跟"
+          },
+          {
+            "id": "中标待签",
+            "label": "Won, to sign",
+            "label_zh": "中标待签",
+            "from": [
+              "在跟"
+            ],
+            "to": "中标待签"
+          },
+          {
+            "id": "交付",
+            "label": "Delivery",
+            "label_zh": "交付",
+            "from": [
+              "中标待签"
+            ],
+            "to": "交付"
+          }
+        ]
+      }
+    },
+    "item": {
+      "properties": {
+        "deadline": {
+          "type": "timestamp"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "transitions": {}
+    },
+    "record": {
+      "properties": {
+        "at": {
+          "type": "timestamp"
+        },
+        "deal": {
+          "type": "ref",
+          "to": "sales:deal"
+        },
+        "kind": {
+          "type": "enum",
+          "values": [
+            "stage",
+            "undo",
+            "拜访",
+            "情报收集",
+            "需求挖掘"
+          ]
+        },
+        "summary": {
+          "type": "text"
+        },
+        "undoes": {
+          "type": "ref",
+          "to": "sales:record"
+        }
+      },
+      "transitions": {}
+    },
+    "stakeholder": {
+      "properties": {
+        "F": {
+          "type": "text",
+          "name": "Family",
+          "name_zh": "家庭",
+          "sensitivity": "personal"
+        },
+        "account": {
+          "type": "ref",
+          "to": "sales:account"
+        },
+        "hobby": {
+          "type": "text",
+          "name": "Hobby",
+          "name_zh": "爱好"
+        },
+        "name": {
+          "type": "string",
+          "name": "Name",
+          "name_zh": "姓名"
+        },
+        "phone": {
+          "type": "string",
+          "sensitivity": "contact"
+        },
+        "type": {
+          "type": "enum",
+          "values": [
+            "contact",
+            "partner"
+          ],
+          "description": "Whether the person is a contact at the account or a partner who works with the rep."
+        }
+      },
+      "transitions": {}
+    },
+    "ticket": {
+      "properties": {
+        "title": {
+          "type": "string"
+        },
+        "work_item": {
+          "type": "ref",
+          "to": "collab:work_item",
+          "description": "The collab work item this ticket mirrors."
+        }
+      },
+      "transitions": {}
+    }
+  },
+  "params": {
+    "deal.set_discount": {
+      "percent": {
+        "type": "decimal",
+        "required": true
+      }
+    },
+    "deal.set_stage": {
+      "because": {
+        "type": "ref",
+        "to": "sales:record"
+      },
+      "to": {
+        "type": "enum",
+        "values": [
+          "商机",
+          "在跟",
+          "中标待签",
+          "交付"
+        ],
+        "required": true,
+        "description": "The step to the next stage, from open.to in the deal's actions.",
+        "transition": "stage"
+      }
+    },
+    "record.add": {
+      "kind": {
+        "type": "enum",
+        "values": [
+          "拜访",
+          "情报收集",
+          "需求挖掘"
+        ],
+        "required": true,
+        "label": true
+      },
+      "summary": {
+        "type": "text",
+        "required": true
+      }
+    },
+    "stakeholder.brief": {
+      "note": {
+        "type": "text",
+        "required": true
+      }
+    },
+    "stakeholder.create": {
+      "account": {
+        "type": "ref",
+        "to": "sales:account",
+        "required": true
+      },
+      "name": {
+        "type": "string",
+        "required": true
+      }
+    },
+    "ticket.send": {
+      "title": {
+        "type": "string",
+        "required": true
+      }
+    }
+  }
+}
