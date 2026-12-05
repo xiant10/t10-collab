@@ -631,6 +631,13 @@ func (m *Module) declare() {
 		},
 		TextSearch: []string{"name"},
 		Ops:        search.All,
+		AgentNotes: "A rep's own deals. To count deals by band, search with count_by band and limit 0 rather than paging; large deals are the named search large.",
+		Searches: map[string]ontology.NamedSearch{
+			"large": {Label: "Large deals", LabelZh: "大额商机", Description: "Deals of over 100,000 yuan, largest first.",
+				Body: json.RawMessage(`{"filter":{"property":"amount","op":"gt","value":10000000},"sort":{"property":"amount","desc":true}}`)},
+			"by_band": {Label: "Deals by band", LabelZh: "按评级统计", Description: "How many deals have each band, with no page.",
+				Body: json.RawMessage(`{"count_by":"band","limit":0}`)},
+		},
 		Links: map[string]ontology.Link{
 			"stakeholders": {To: "sales:stakeholder", Many: true, Properties: map[string]ontology.Property{"role": {Type: ontology.Enum}}},
 			"records":      {To: "sales:record", Many: true},

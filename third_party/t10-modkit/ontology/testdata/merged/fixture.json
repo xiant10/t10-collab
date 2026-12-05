@@ -110,7 +110,35 @@
           "exists",
           "or"
         ],
-        "count_by": true
+        "count_by": true,
+        "agent_notes": "A rep's own deals. To count deals by band, search with count_by band and limit 0 rather than paging; large deals are the named search large.",
+        "searches": {
+          "by_band": {
+            "label": "Deals by band",
+            "label_zh": "按评级统计",
+            "description": "How many deals have each band, with no page.",
+            "body": {
+              "count_by": "band",
+              "limit": 0
+            }
+          },
+          "large": {
+            "label": "Large deals",
+            "label_zh": "大额商机",
+            "description": "Deals of over 100,000 yuan, largest first.",
+            "body": {
+              "filter": {
+                "property": "amount",
+                "op": "gt",
+                "value": 10000000
+              },
+              "sort": {
+                "property": "amount",
+                "desc": true
+              }
+            }
+          }
+        }
       },
       "item": {
         "label": "Meeting or to-do",

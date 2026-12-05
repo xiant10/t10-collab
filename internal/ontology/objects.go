@@ -2,6 +2,7 @@ package ontology
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -93,6 +94,20 @@ func (o *Ontology) declareItems() {
 		TextSearch:  []string{"title", "description"},
 		VariantBy:   "type",
 		Ops:         search.All,
+		AgentNotes: "The user's own tasks are relation eq owner. Unassigned tasks are owner_count eq 0. Tasks not done are status not_in [done, cancelled]. " +
+			"To count, such as tasks per status, search with count_by and limit 0 instead of paging. Prefer the named searches: mine, unassigned, overdue, due_soon and by_status.",
+		Searches: map[string]onto.NamedSearch{
+			"mine": {Label: "My open tasks", LabelZh: "我的待办", Description: "Tasks the user owns that aren't done or cancelled, soonest due first.",
+				Body: json.RawMessage(`{"filter":{"and":[{"property":"relation","op":"eq","value":"owner"},{"property":"status","op":"not_in","value":["done","cancelled"]}]},"sort":{"property":"deadline"}}`)},
+			"unassigned": {Label: "Unassigned tasks", LabelZh: "无人负责的任务", Description: "Tasks with no owner that the user may read.",
+				Body: json.RawMessage(`{"filter":{"property":"owner_count","op":"eq","value":0}}`)},
+			"overdue": {Label: "My overdue tasks", LabelZh: "我的逾期任务", Description: "Tasks the user owns that are past due and not done.",
+				Body: json.RawMessage(`{"filter":{"and":[{"property":"relation","op":"eq","value":"owner"},{"property":"overdue","op":"eq","value":true}]}}`)},
+			"due_soon": {Label: "My tasks due soon", LabelZh: "我的即将到期任务", Description: "Tasks the user owns that are due within a day.",
+				Body: json.RawMessage(`{"filter":{"and":[{"property":"relation","op":"eq","value":"owner"},{"property":"due_soon","op":"eq","value":true}]}}`)},
+			"by_status": {Label: "Tasks by status", LabelZh: "按状态统计任务", Description: "How many tasks the user may read have each status, with no page.",
+				Body: json.RawMessage(`{"count_by":"status","limit":0}`)},
+		},
 		Search: func(ctx context.Context, c policy.Caller, q onto.Query) ([]item, error) {
 			cols, err := o.itemColumns(ctx, c)
 			if err != nil {

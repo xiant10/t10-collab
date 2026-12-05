@@ -102,7 +102,30 @@
         "variant_by": { "$ref": "#/$defs/propertyKey" },
         "transitions": { "$ref": "#/$defs/transitions" },
         "filter_ops": { "type": "array", "uniqueItems": true, "items": { "enum": ["eq", "in", "lt", "gt", "contains", "and", "ne", "not_in", "exists", "or"] } },
-        "count_by": { "type": "boolean" }
+        "count_by": { "type": "boolean" },
+        "agent_notes": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "searches": { "type": "object", "propertyNames": { "$ref": "#/$defs/key" }, "additionalProperties": { "$ref": "#/$defs/namedSearch" } }
+      }
+    },
+    "namedSearch": {
+      "type": "object",
+      "required": ["label", "label_zh", "body"],
+      "additionalProperties": false,
+      "properties": {
+        "label": { "$ref": "#/$defs/label" },
+        "label_zh": { "$ref": "#/$defs/label" },
+        "description": { "type": "string", "maxLength": 400 },
+        "body": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "filter": { "type": "object" },
+            "sort": { "type": "object" },
+            "q": { "type": "string", "maxLength": 200 },
+            "count_by": { "type": "string" },
+            "limit": { "type": "integer", "minimum": 0, "maximum": 100 }
+          }
+        }
       }
     },
     "actionType": {

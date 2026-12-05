@@ -30,6 +30,11 @@ type AgentType struct {
 	LabelZh     string   `json:"label_zh,omitempty"`
 	Description string   `json:"description,omitempty"`
 	Actions     []string `json:"actions"`
+	// Searches are the type's named searches: in the index their names, and
+	// for a type in full, each with its labels, description and body.
+	Searches any `json:"searches,omitempty"`
+	// AgentNotes say how to ask about the type, for a type in full.
+	AgentNotes string `json:"agent_notes,omitempty"`
 
 	Title       string                   `json:"title,omitempty"`
 	Implements  []string                 `json:"implements,omitempty"`
@@ -97,9 +102,20 @@ func agentDescription(d Descriptor, prefix string, types []string, language stri
 		at := AgentType{Label: t.Label, LabelZh: t.LabelZh, Description: t.Description, Actions: actionsOf(name, d.ActionTypes)}
 		if !slices.Contains(types, name) {
 			if len(types) == 0 {
+				if len(t.Searches) > 0 {
+					at.Searches = sortedKeys(t.Searches)
+				}
 				out.Types[name] = at
 			}
 			continue
+		}
+		at.AgentNotes = t.AgentNotes
+		if len(t.Searches) > 0 {
+			searches := map[string]NamedSearch{}
+			for k, v := range t.Searches {
+				searches[k] = v
+			}
+			at.Searches = searches
 		}
 		at.Title, at.Implements, at.VariantBy, at.TextSearch = t.Title, t.Implements, t.VariantBy, t.TextSearch
 		at.FilterOps, at.CountBy = t.FilterOps, t.CountBy
@@ -146,6 +162,12 @@ func (a *AgentDescription) inLanguage(language string) {
 	}
 	for name, t := range a.Types {
 		pick(&t.Label, &t.LabelZh)
+		if searches, ok := t.Searches.(map[string]NamedSearch); ok {
+			for k, v := range searches {
+				pick(&v.Label, &v.LabelZh)
+				searches[k] = v
+			}
+		}
 		for pname, p := range t.Properties {
 			pick(&p.Name, &p.NameZh)
 			info := slices.Clone(p.ValueInfo)

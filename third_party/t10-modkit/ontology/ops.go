@@ -1,6 +1,7 @@
 package ontology
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -516,6 +517,10 @@ func (r *Registry[C]) Search(ctx context.Context, c C, objectType string, body [
 		return SearchAnswer{}, e
 	}
 	props := d.Properties(objectType)
+	body, e = withNamed(objectType, t.info.Searches, body)
+	if e != nil {
+		return SearchAnswer{}, e
+	}
 	q, e := DecodeSearch(body, props, SearchRules{DefaultSort: t.defaultSort, Agent: IsAgent(ctx), TextSearch: t.info.TextSearch,
 		Ops: t.ops, User: r.opts.Who(c).User, CountBy: t.info.CountBy})
 	if e != nil {
@@ -574,6 +579,39 @@ func (r *Registry[C]) Search(ctx context.Context, c C, objectType string, body [
 	out.TotalCapped = out.Total > MaxTotal
 	out.Total = min(out.Total, MaxTotal)
 	return out, nil
+}
+
+// withNamed expands a search body's named into the type's named search: the
+// named body's filter and the call's under and, and the call's sort, q, limit,
+// count_by and cursor in place of the named body's. A body without named is
+// answered as it is.
+func withNamed(objectType string, searches map[string]NamedSearch, raw []byte) ([]byte, *Error) {
+	call := map[string]json.RawMessage{}
+	if len(bytes.TrimSpace(raw)) > 0 && json.Unmarshal(raw, &call) != nil {
+		return raw, nil // DecodeSearch says what's wrong with it
+	}
+	nameRaw, ok := call["named"]
+	if !ok {
+		return raw, nil
+	}
+	var name string
+	_ = json.Unmarshal(nameRaw, &name)
+	s, found := searches[name]
+	if !found {
+		return nil, withAllowed(Fail(http.StatusBadRequest, "unknown_search", fmt.Sprintf("%s has no search named %q", objectType, name)), sortedKeys(searches))
+	}
+	delete(call, "named")
+	out := map[string]json.RawMessage{}
+	_ = json.Unmarshal(s.Body, &out)
+	for k, v := range call {
+		if k == "filter" && len(out["filter"]) > 0 {
+			out["filter"], _ = json.Marshal(map[string]any{"and": []json.RawMessage{out["filter"], v}})
+			continue
+		}
+		out[k] = v
+	}
+	merged, _ := json.Marshal(out)
+	return merged, nil
 }
 
 // ValueCount is how many matches of a search have one value of its count_by

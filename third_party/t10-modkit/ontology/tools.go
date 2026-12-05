@@ -76,14 +76,16 @@ func (r *Registry[C]) Tools() []Tool[C] {
 		},
 		{
 			Tool: docsmcp.Tool{Name: p + "_search", Action: read,
-				Description: "Search one object type, with the user's rights: only what they may see comes back, and sensitive values are masked. filter is one condition {property, op, value} or {and: [conditions]}; op is eq, in, lt, gt or contains (for text). q finds free text in the type's text_search properties. You can't filter or sort on a sensitive property. total counts every match, not just this page; titles name the objects a result's references point at. Each result lists only the actions the user may take on it now, with open naming the values a parameter can take on it now. Page with next_cursor. A refused call's error lists what would fit, such as allowed names or values.",
+				Description: "Search one object type, with the user's rights: only what they may see comes back, and sensitive values are masked. named runs one of the type's named searches. To count, give count_by and limit 0 instead of paging. filter is one condition {property, op, value} or {and: [conditions]}; op is eq, in, lt, gt or contains (for text). q finds free text in the type's text_search properties. You can't filter or sort on a sensitive property. total counts every match, not just this page; titles name the objects a result's references point at. Each result lists only the actions the user may take on it now, with open naming the values a parameter can take on it now. Page with next_cursor. A refused call's error lists what would fit, such as allowed names or values.",
 				InputSchema: schema([]string{"type"}, map[string]any{
-					"type":   text("An object type from " + p + "_describe."),
-					"filter": map[string]any{"type": "object", "description": "One condition, or {and: [conditions]}."},
-					"q":      map[string]any{"type": "string", "maxLength": MaxQ, "description": "Free text to find in the type's text_search properties."},
+					"type":     text("An object type from " + p + "_describe."),
+					"filter":   map[string]any{"type": "object", "description": "One condition, or {and: [conditions]}."},
+					"q":        map[string]any{"type": "string", "maxLength": MaxQ, "description": "Free text to find in the type's text_search properties."},
+					"named":    text("One of the type's named searches from " + p + "_describe, run as it's declared; filter, sort and the rest given beside it narrow or replace its own."),
+					"count_by": text("An enum or boolean property to count matches by; with limit 0, only the counts."),
 					"sort": map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{
 						"property": text("A property of the type."), "desc": map[string]any{"type": "boolean"}}},
-					"limit":  map[string]any{"type": "integer", "minimum": 1, "maximum": MaxLimit},
+					"limit":  map[string]any{"type": "integer", "minimum": 0, "maximum": MaxLimit, "description": "Up to 100; 0 with count_by for only the counts."},
 					"cursor": text("next_cursor from the page before."),
 				})},
 			Run: r.toolSearch,
@@ -142,13 +144,14 @@ func (r *Registry[C]) Tools() []Tool[C] {
 	if slices.ContainsFunc(sortedKeys(core.ActionTypes), func(k string) bool { return core.ActionTypes[k].Agent != Never }) {
 		tools = append(tools, Tool[C]{
 			Tool: docsmcp.Tool{Name: p + "_act", Action: act,
-				Description: "Take an action for the user, under their rights, with no draft. Only actions " + p + "_describe marks agent_applies: undoable ones, and others only when the user lets you act without asking. Give the object's revision from your last read, and a request_id of your own: retrying with the same request_id never applies it twice. Say what you did; say they can undo it only when the answer has an undo ID.",
-				InputSchema: schema([]string{"action", "request_id"}, map[string]any{
+				Description: "Take an action for the user, under their rights, with no draft. Only actions " + p + "_describe marks agent_applies: undoable ones, and others only when the user lets you act without asking. Give the object's revision from your last read, and a request_id of your own: retrying with the same request_id never applies it twice. Say what you did; say they can undo it only when the answer has an undo ID. With check: true it only checks the call, answering valid and errors, and changes nothing; use it when unsure, then act.",
+				InputSchema: schema([]string{"action"}, map[string]any{
 					"action":     text("An action from " + p + "_describe marked agent_applies."),
 					"object":     text(refText),
 					"revision":   map[string]any{"type": "integer", "minimum": 1, "description": "The object's revision from your last read."},
 					"params":     map[string]any{"type": "object", "description": "The action's parameters."},
-					"request_id": map[string]any{"type": "string", "minLength": 8, "maxLength": 100, "description": "Your own ID for this request, the same on a retry."},
+					"request_id": map[string]any{"type": "string", "minLength": 8, "maxLength": 100, "description": "Your own ID for this request, the same on a retry. Required unless check."},
+					"check":      map[string]any{"type": "boolean", "description": "Only check the call, as validate does, and change nothing."},
 				})},
 			Run: r.toolAct,
 		})
@@ -315,12 +318,14 @@ func forAgents(byProperty map[string][]Transition) map[string][]Transition {
 
 func (r *Registry[C]) toolSearch(ctx context.Context, c C, _ string, args json.RawMessage) map[string]any {
 	var a struct {
-		Type   string          `json:"type"`
-		Filter json.RawMessage `json:"filter"`
-		Q      string          `json:"q"`
-		Sort   json.RawMessage `json:"sort"`
-		Limit  *int            `json:"limit"`
-		Cursor string          `json:"cursor"`
+		Type    string          `json:"type"`
+		Named   string          `json:"named"`
+		Filter  json.RawMessage `json:"filter"`
+		CountBy string          `json:"count_by"`
+		Q       string          `json:"q"`
+		Sort    json.RawMessage `json:"sort"`
+		Limit   *int            `json:"limit"`
+		Cursor  string          `json:"cursor"`
 	}
 	if err := decodeArgs(args, &a); err != nil {
 		return r.toolFailure(err)
@@ -328,7 +333,16 @@ func (r *Registry[C]) toolSearch(ctx context.Context, c C, _ string, args json.R
 	if err := required(map[string]string{"type": a.Type}); err != nil {
 		return r.toolFailure(err)
 	}
-	body := map[string]any{"cursor": a.Cursor}
+	body := map[string]any{}
+	if a.Cursor != "" {
+		body["cursor"] = a.Cursor
+	}
+	if a.Named != "" {
+		body["named"] = a.Named
+	}
+	if a.CountBy != "" {
+		body["count_by"] = a.CountBy
+	}
 	if len(a.Filter) > 0 {
 		body["filter"] = a.Filter
 	}
@@ -571,11 +585,16 @@ func (r *Registry[C]) toolAct(ctx context.Context, c C, agent string, args json.
 		Revision  int64           `json:"revision"`
 		Params    json.RawMessage `json:"params"`
 		RequestID string          `json:"request_id"`
+		Check     bool            `json:"check"`
 	}
 	if err := decodeArgs(args, &a); err != nil {
 		return r.toolFailure(err)
 	}
-	if err := required(map[string]string{"action": a.Action, "request_id": a.RequestID}); err != nil {
+	need := map[string]string{"action": a.Action}
+	if !a.Check {
+		need["request_id"] = a.RequestID
+	}
+	if err := required(need); err != nil {
 		return r.toolFailure(err)
 	}
 	action, ok := r.actions[a.Action]
@@ -584,6 +603,14 @@ func (r *Registry[C]) toolAct(ctx context.Context, c C, agent string, args json.
 	}
 	if action.info.Agent == Never || (action.info.Agent == Propose && !r.agentApplies(ctx, Propose)) {
 		return r.toolFailure(ErrNotAllowedForAgent)
+	}
+	if a.Check {
+		// What an apply would refuse is refused above; this checks the rest and changes nothing.
+		errs, err := r.Validate(asAgent(ctx), c, a.Action, ActionRequest{Object: a.Object, Revision: a.Revision, Params: a.Params})
+		if err != nil {
+			return r.toolFailure(err)
+		}
+		return r.toolResult(map[string]any{"valid": len(errs) == 0, "errors": errs})
 	}
 	if len(a.RequestID) < 8 || len(a.RequestID) > 100 {
 		return r.toolFailure(Fail(http.StatusBadRequest, "invalid_arguments", "request_id is 8 to 100 characters"))

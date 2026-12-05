@@ -40,7 +40,8 @@ var breaks = []string{"scope", "paging", "hidden", "unknown-type", "resolve", "d
 	"expected", "allowed-values", "unknown-param", "stale-revision", "open", "when", "when-check", "value-info", "unknown-names",
 	"tool-details", "tool-leak",
 	"transition-open", "transition-to", "transition-agent", "transition-label", "label-effect", "partial",
-	"filter-ops", "count-by", "closed-status", "tool-meta", "group-stop", "batch-partial"}
+	"filter-ops", "count-by", "closed-status", "tool-meta", "group-stop", "batch-partial",
+	"named-ignored", "check-applies"}
 
 type order struct {
 	ID, Building, State, Summary string
@@ -480,6 +481,11 @@ func tools(reg *ontology.Registry[ledgermod.Caller], rule string) http.Handler {
 		}
 		args := map[string]json.RawMessage{}
 		_ = json.Unmarshal(msg.Params.Arguments, &args)
+		if rule == "named-ignored" && t.Name == "sales_search" && len(args["named"]) > 0 {
+			// It runs the type's whole search, not the named one.
+			delete(args, "named")
+			msg.Params.Arguments, _ = json.Marshal(args)
+		}
 		var result map[string]any
 		switch {
 		case rule == "agent-never" && t.Name == "sales_describe":
@@ -518,6 +524,12 @@ func tools(reg *ontology.Registry[ledgermod.Caller], rule string) http.Handler {
 			_ = json.Unmarshal(msg.Params.Arguments, &a)
 			p, _, err := reg.Propose(ctx, c, "conformance", a.Action, ontology.ActionRequest{Object: a.Object, Params: a.Params})
 			result = asData(map[string]any{"proposal": p.ID}, err)
+		case rule == "check-applies" && t.Name == "sales_act" && string(args["check"]) == "true":
+			// A check applies the action.
+			delete(args, "check")
+			args["request_id"], _ = json.Marshal("conformance-check-applies")
+			raw, _ := json.Marshal(args)
+			result = t.Run(ctx, c, "conformance", raw)
 		case rule == "batch-partial" && t.Name == "sales_propose" && len(args["drafts"]) > 0:
 			// A refused batch still stores the drafts that were valid.
 			var drafts []ontology.BatchDraft
