@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/xiant10/t10-modkit/ids"
 )
@@ -147,6 +148,8 @@ type ProposalAnswer struct {
 	Agent     string          `json:"agent"`
 	CreatedAt time.Time       `json:"created_at"`
 	ExpiresAt time.Time       `json:"expires_at"`
+	// Group is the batch it was drafted in, if it was.
+	Group *ProposalGroup `json:"group,omitempty"`
 }
 
 // SplitRef splits <module>:<type>:<id>.
@@ -1182,6 +1185,18 @@ func (r *Registry[C]) undo(ctx context.Context, c C, id, agent string) (ApplyAns
 // Propose stores a draft for the person an agent acts for, when the action's
 // tier allows it and its params validate. It changes nothing else.
 func (r *Registry[C]) Propose(ctx context.Context, c C, agent, name string, req ActionRequest) (Proposal, []FieldError, error) {
+	draft, errs, err := r.draft(ctx, c, agent, name, req)
+	if err != nil || len(errs) > 0 {
+		return Proposal{}, errs, err
+	}
+	if err := r.opts.Proposals.CreateProposal(ctx, draft, ProposalLimit, r.opts.Now()); err != nil {
+		return Proposal{}, nil, r.asError(err)
+	}
+	return draft, nil, nil
+}
+
+// draft checks one proposal as validate does and builds the draft, storing nothing.
+func (r *Registry[C]) draft(ctx context.Context, c C, agent, name string, req ActionRequest) (Proposal, []FieldError, error) {
 	a, ok := r.actions[name]
 	if !ok {
 		return Proposal{}, nil, r.unknownAction(ctx, name)
@@ -1202,12 +1217,196 @@ func (r *Registry[C]) Propose(ctx context.Context, c C, agent, name string, req 
 	params, _ := json.Marshal(p.params)
 	who := r.opts.Who(c)
 	now := r.opts.Now()
-	draft := Proposal{ID: ids.New("proposal"), Tenant: who.Tenant, User: who.User, Agent: agent, Action: name, Object: req.Object,
-		Revision: p.current, Params: params, State: "open", CreatedAt: now, ExpiresAt: now.Add(ProposalLife)}
-	if err := r.opts.Proposals.CreateProposal(ctx, draft, ProposalLimit, now); err != nil {
-		return Proposal{}, nil, r.asError(err)
+	return Proposal{ID: ids.New("proposal"), Tenant: who.Tenant, User: who.User, Agent: agent, Action: name, Object: req.Object,
+		Revision: p.current, Params: params, State: "open", CreatedAt: now, ExpiresAt: now.Add(ProposalLife)}, nil, nil
+}
+
+// BatchDraft is one draft of a batch: its action and request.
+type BatchDraft struct {
+	Action string          `json:"action"`
+	Object string          `json:"object,omitempty"`
+	Params json.RawMessage `json:"params,omitempty"`
+}
+
+// Batch limits: a batch holds MinBatch to MaxBatch drafts, under a title of
+// at most MaxBatchTitle characters.
+const (
+	MinBatch      = 2
+	MaxBatch      = 20
+	MaxBatchTitle = 200
+)
+
+// ProposeBatch checks every draft of a batch as Propose does, and stores them
+// as one group only when all are valid and the person has room for all of
+// them; otherwise it stores none, and a refusal lists each refused draft by
+// its index. Drafts are made a second apart, so a group's order holds.
+func (r *Registry[C]) ProposeBatch(ctx context.Context, c C, agent, title string, batch []BatchDraft) (ProposalGroup, []Proposal, error) {
+	if n := utf8.RuneCountInString(strings.TrimSpace(title)); n == 0 || n > MaxBatchTitle || len(batch) < MinBatch || len(batch) > MaxBatch {
+		return ProposalGroup{}, nil, Fail(http.StatusBadRequest, "invalid_arguments", fmt.Sprintf("a batch has a title of 1 to %d characters and %d to %d drafts", MaxBatchTitle, MinBatch, MaxBatch))
 	}
-	return draft, nil, nil
+	group := ProposalGroup{ID: ids.New("group"), Title: strings.TrimSpace(title)}
+	var drafts []Proposal
+	var refused []DraftError
+	for i, b := range batch {
+		d, errs, err := r.draft(ctx, c, agent, b.Action, ActionRequest{Object: b.Object, Params: b.Params})
+		if err == nil && len(errs) > 0 {
+			err = refusal(errs)
+		}
+		if err != nil {
+			e := asError(r.asError(err))
+			refused = append(refused, DraftError{Index: i, Code: e.Code, Message: e.Message, Errors: e.Errors, Revision: e.Revision, Needs: e.Needs,
+				Allowed: e.Allowed, AllowedCapped: e.AllowedCapped})
+			continue
+		}
+		d.Group = &group
+		d.CreatedAt = d.CreatedAt.Add(time.Duration(i) * time.Millisecond)
+		drafts = append(drafts, d)
+	}
+	if len(refused) > 0 {
+		e := Fail(http.StatusBadRequest, "invalid_params", fmt.Sprintf("%d of %d drafts can't be proposed; nothing was drafted", len(refused), len(batch)))
+		e.Drafts = refused
+		return ProposalGroup{}, nil, e
+	}
+	if err := r.opts.Proposals.CreateProposals(ctx, drafts, ProposalLimit, r.opts.Now()); err != nil {
+		return ProposalGroup{}, nil, r.asError(err)
+	}
+	return group, drafts, nil
+}
+
+// GroupResult is one draft's outcome when its group is confirmed: the
+// applied object, or the refusal it got, after which it stays open.
+type GroupResult struct {
+	Proposal string        `json:"proposal"`
+	Object   *ObjectAnswer `json:"object,omitempty"`
+	Error    *GroupError   `json:"error,omitempty"`
+}
+
+// GroupError is a draft's refusal in a group confirm, as its single confirm answers it.
+type GroupError struct {
+	Code     string       `json:"code"`
+	Message  string       `json:"message,omitempty"`
+	Errors   []FieldError `json:"errors,omitempty"`
+	Revision *int64       `json:"revision,omitempty"`
+	Needs    *Needs       `json:"needs,omitempty"`
+}
+
+// groupDrafts are the caller's drafts of a group still open, oldest first:
+// ErrNotFound when the caller has no such group, and ErrProposalClosed when
+// none of it is open.
+func (r *Registry[C]) groupDrafts(ctx context.Context, c C, id string) ([]Proposal, error) {
+	if r.opts.Proposals == nil {
+		return nil, ErrNotFound
+	}
+	who := r.opts.Who(c)
+	all, err := r.opts.Proposals.GroupProposals(ctx, who.Tenant, who.User, id)
+	if err != nil {
+		return nil, r.asError(err)
+	}
+	if len(all) == 0 {
+		return nil, ErrNotFound
+	}
+	now := r.opts.Now()
+	var open []Proposal
+	for _, p := range all {
+		if p.State == "open" && now.Before(p.ExpiresAt) {
+			open = append(open, p)
+		}
+	}
+	if len(open) == 0 {
+		return nil, ErrProposalClosed
+	}
+	slices.SortStableFunc(open, func(a, b Proposal) int { return a.CreatedAt.Compare(b.CreatedAt) })
+	return open, nil
+}
+
+// ConfirmGroup confirms a group's open drafts one after another, oldest
+// first, each exactly as Confirm does with no body. It isn't all or nothing:
+// each draft is its module's own command, so a refused one stays open with its
+// refusal, and the others still apply.
+func (r *Registry[C]) ConfirmGroup(ctx context.Context, c C, id string) ([]GroupResult, error) {
+	open, err := r.groupDrafts(ctx, c, id)
+	if err != nil {
+		return nil, err
+	}
+	out := []GroupResult{}
+	// Drafts of one group on one object were made against the same revision.
+	// Once an earlier one applied, a later one is compared with the revision
+	// that left, so the group's own changes don't make it stale while anyone
+	// else's still do.
+	type step struct{ drafted, left int64 }
+	applied := map[string]step{}
+	for _, p := range open {
+		body := ConfirmRequest{}
+		if s, ok := applied[p.Object]; ok && p.Object != "" && p.Revision == s.drafted {
+			body.Revision = s.left
+		}
+		answer, err := r.Confirm(ctx, c, p.ID, body)
+		if err != nil {
+			e := asError(r.asError(err))
+			if e.Code == errUnavailable.Code {
+				return nil, err
+			}
+			out = append(out, GroupResult{Proposal: p.ID, Error: &GroupError{Code: e.Code, Message: e.Message, Errors: e.Errors, Revision: e.Revision, Needs: e.Needs}})
+			continue
+		}
+		// The answer may be another object, such as one the action created,
+		// so the revision it left is read from the object itself.
+		if left, ok := r.revisionOf(ctx, c, p.Object); ok {
+			drafted := p.Revision
+			if s, ok := applied[p.Object]; ok {
+				drafted = s.drafted
+			}
+			applied[p.Object] = step{drafted: drafted, left: left}
+		}
+		out = append(out, GroupResult{Proposal: p.ID, Object: answer.Object})
+	}
+	return out, nil
+}
+
+// revisionOf is an object's current revision as the caller reads it.
+func (r *Registry[C]) revisionOf(ctx context.Context, c C, ref string) (int64, bool) {
+	_, objectType, id, ok := SplitRef(ref)
+	if !ok {
+		return 0, false
+	}
+	t, ok := r.types[objectType]
+	if !ok {
+		return 0, false
+	}
+	rec, err := t.get(ctx, c, id)
+	if err != nil {
+		return 0, false
+	}
+	return t.view(ctx, c, rec).Revision, true
+}
+
+// DismissGroup dismisses a group's open drafts, answering their IDs.
+func (r *Registry[C]) DismissGroup(ctx context.Context, c C, id string) ([]string, error) {
+	return r.closeGroup(ctx, c, id, "dismissed")
+}
+
+// WithdrawGroup closes a group's open drafts as an agent taking them back.
+func (r *Registry[C]) WithdrawGroup(ctx context.Context, c C, id string) ([]string, error) {
+	return r.closeGroup(ctx, c, id, "withdrawn")
+}
+
+func (r *Registry[C]) closeGroup(ctx context.Context, c C, id, state string) ([]string, error) {
+	open, err := r.groupDrafts(ctx, c, id)
+	if err != nil {
+		return nil, err
+	}
+	who := r.opts.Who(c)
+	closed := []string{}
+	for _, p := range open {
+		if err := r.opts.Proposals.DecideProposal(ctx, who.Tenant, who.User, p.ID, "open", state, r.opts.Now()); err != nil {
+			if errors.Is(err, ErrProposalClosed) {
+				continue // confirmed or closed meanwhile
+			}
+			return nil, r.asError(err)
+		}
+		closed = append(closed, p.ID)
+	}
+	return closed, nil
 }
 
 // Proposals are the caller's own open drafts, newest first.
@@ -1271,7 +1470,7 @@ func (r *Registry[C]) Proposals(ctx context.Context, c C) ([]ProposalAnswer, err
 		return nil, r.asError(err)
 	}
 	for _, p := range list {
-		out = append(out, ProposalAnswer{ID: p.ID, Action: p.Action, Object: p.Object, Revision: p.Revision, Params: p.Params, Agent: p.Agent, CreatedAt: p.CreatedAt, ExpiresAt: p.ExpiresAt})
+		out = append(out, ProposalAnswer{ID: p.ID, Action: p.Action, Object: p.Object, Revision: p.Revision, Params: p.Params, Agent: p.Agent, CreatedAt: p.CreatedAt, ExpiresAt: p.ExpiresAt, Group: p.Group})
 	}
 	return out, nil
 }

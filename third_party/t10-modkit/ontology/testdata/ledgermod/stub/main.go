@@ -40,7 +40,7 @@ var breaks = []string{"scope", "paging", "hidden", "unknown-type", "resolve", "d
 	"expected", "allowed-values", "unknown-param", "stale-revision", "open", "when", "when-check", "value-info", "unknown-names",
 	"tool-details", "tool-leak",
 	"transition-open", "transition-to", "transition-agent", "transition-label", "label-effect", "partial",
-	"filter-ops", "count-by", "closed-status", "tool-meta"}
+	"filter-ops", "count-by", "closed-status", "tool-meta", "group-stop", "batch-partial"}
 
 type order struct {
 	ID, Building, State, Summary string
@@ -332,6 +332,17 @@ func breaking(rule string, next http.Handler) http.Handler {
 		case rule == "done-list" && path == "/v1/done" && status == 200:
 			// It forgets what agents did.
 			body = []byte(`{"done":[]}`)
+		case rule == "group-stop" && strings.HasPrefix(path, "/v1/proposals/groups/") && strings.HasSuffix(path, "/confirm") && status == 200:
+			// It reports nothing after the first refused draft.
+			edit(func() {
+				results, _ := v["results"].([]any)
+				for i, r := range results {
+					if r.(map[string]any)["error"] != nil {
+						v["results"] = results[:i+1]
+						break
+					}
+				}
+			})
 		case rule == "total" && strings.HasSuffix(path, "/search") && status == 200:
 			// It counts only the page.
 			edit(func() { v["total"] = len(v["objects"].([]any)) })
@@ -507,6 +518,14 @@ func tools(reg *ontology.Registry[ledgermod.Caller], rule string) http.Handler {
 			_ = json.Unmarshal(msg.Params.Arguments, &a)
 			p, _, err := reg.Propose(ctx, c, "conformance", a.Action, ontology.ActionRequest{Object: a.Object, Params: a.Params})
 			result = asData(map[string]any{"proposal": p.ID}, err)
+		case rule == "batch-partial" && t.Name == "sales_propose" && len(args["drafts"]) > 0:
+			// A refused batch still stores the drafts that were valid.
+			var drafts []ontology.BatchDraft
+			_ = json.Unmarshal(args["drafts"], &drafts)
+			for _, d := range drafts {
+				_, _, _ = reg.Propose(ctx, c, "conformance", d.Action, ontology.ActionRequest{Object: d.Object, Params: d.Params})
+			}
+			result = asData(nil, ontology.Fail(400, "invalid_params", "some drafts can't be proposed"))
 		case rule == "closed-status" && t.Name == "sales_withdraw" && len(args["proposal_id"]) > 0:
 			// An agent's withdrawal reads as the person's dismissal.
 			var id string

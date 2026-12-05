@@ -107,11 +107,18 @@ func (r *Registry[C]) Tools() []Tool[C] {
 		},
 		{
 			Tool: docsmcp.Tool{Name: p + "_propose", Action: propose,
-				Description: "Draft an action for the user to confirm. Nothing changes until they do, so never say it's done: say it's drafted and waiting for them. action is one from " + p + "_describe; object is the reference it acts on, left out for one that creates; params as the action declares them, picking a value from the object's open when it lists one. If it's refused, correct it from the error's allowed, expected or needs. Money, consent and access actions can't be drafted.",
-				InputSchema: schema([]string{"action"}, map[string]any{
+				Description: "Draft an action for the user to confirm. Nothing changes until they do, so never say it's done: say it's drafted and waiting for them. action is one from " + p + "_describe; object is the reference it acts on, left out for one that creates; params as the action declares them, picking a value from the object's open when it lists one. For several changes the user asked for together, such as marking several tasks done, give a title saying what they do and drafts, a list of 2 to 20 {action, object, params}, instead of action: they're drafted as one batch the user confirms with one tap, or not at all if any is refused, the error listing each refused draft by its index. If it's refused, correct it from the error's allowed, expected or needs. Money, consent and access actions can't be drafted.",
+				InputSchema: schema(nil, map[string]any{
 					"action": text("An action from " + p + "_describe."),
 					"object": text(refText),
 					"params": map[string]any{"type": "object", "description": "The action's parameters."},
+					"title":  map[string]any{"type": "string", "maxLength": MaxBatchTitle, "description": "With drafts: what the batch does, as the user will read it."},
+					"drafts": map[string]any{"type": "array", "minItems": MinBatch, "maxItems": MaxBatch, "description": "A batch, instead of action: each {action, object, params}.",
+						"items": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"action"}, "properties": map[string]any{
+							"action": text("An action from " + p + "_describe."),
+							"object": text(refText),
+							"params": map[string]any{"type": "object"},
+						}}},
 				})},
 			Run: r.toolPropose,
 		},
@@ -122,10 +129,11 @@ func (r *Registry[C]) Tools() []Tool[C] {
 		},
 		{
 			Tool: docsmcp.Tool{Name: p + "_withdraw", Action: propose,
-				Description: "Take back what an agent did for the user, when they ask: undo_id undoes an action an agent took through " + p + "_act, within its undo window; proposal_id drops a draft still waiting for them. Give exactly one. Never use it for something the user did themselves.",
+				Description: "Take back what an agent did for the user, when they ask: undo_id undoes an action an agent took through " + p + "_act, within its undo window; proposal_id drops a draft still waiting for them; group_id drops a batch's drafts still waiting. Give exactly one. Never use it for something the user did themselves.",
 				InputSchema: schema(nil, map[string]any{
 					"undo_id":     text("The undo ID from " + p + "_act's answer or " + p + "_activity."),
 					"proposal_id": text("A draft's ID from " + p + "_propose or " + p + "_activity."),
+					"group_id":    text("A batch's group ID from " + p + "_propose or " + p + "_activity."),
 				})},
 			Run: r.toolWithdraw,
 		},
@@ -405,6 +413,8 @@ type activityItem struct {
 	// withdrawn or expired, and when.
 	Status   string     `json:"status,omitempty"`
 	ClosedAt *time.Time `json:"closed_at,omitempty"`
+	// Group is the batch a draft was made in, if it was.
+	Group *ProposalGroup `json:"group,omitempty"`
 }
 
 func (r *Registry[C]) toolActivity(ctx context.Context, c C, _ string, args json.RawMessage) map[string]any {
@@ -456,12 +466,12 @@ func (r *Registry[C]) toolActivity(ctx context.Context, c C, _ string, args json
 			at = *p.DecidedAt
 		}
 		out.Closed = append(out.Closed, activityItem{ID: p.ID, Action: p.Action, Object: p.Object, Title: titles[p.Object], Agent: p.Agent,
-			Params: p.Params, CreatedAt: p.CreatedAt, Status: p.State, ClosedAt: &at})
+			Params: p.Params, CreatedAt: p.CreatedAt, Status: p.State, ClosedAt: &at, Group: p.Group})
 	}
 	for _, p := range drafts {
 		expires := p.ExpiresAt
 		out.Drafts = append(out.Drafts, activityItem{ID: p.ID, Action: p.Action, Object: p.Object, Title: titles[p.Object], Agent: p.Agent,
-			Params: p.Params, CreatedAt: p.CreatedAt, ExpiresAt: &expires})
+			Params: p.Params, CreatedAt: p.CreatedAt, ExpiresAt: &expires, Group: p.Group})
 	}
 	for _, e := range done {
 		out.Done = append(out.Done, activityItem{ID: e.ID, Action: e.Action, Object: e.Object, Title: titles[e.Object], Agent: e.Agent,
@@ -474,14 +484,28 @@ func (r *Registry[C]) toolWithdraw(ctx context.Context, c C, agent string, args 
 	var a struct {
 		UndoID     string `json:"undo_id"`
 		ProposalID string `json:"proposal_id"`
+		GroupID    string `json:"group_id"`
 	}
 	if err := decodeArgs(args, &a); err != nil {
 		return r.toolFailure(err)
 	}
-	if (a.UndoID == "") == (a.ProposalID == "") {
-		return r.toolFailure(Fail(http.StatusBadRequest, "invalid_arguments", "give exactly one of undo_id and proposal_id"))
+	given := 0
+	for _, v := range []string{a.UndoID, a.ProposalID, a.GroupID} {
+		if v != "" {
+			given++
+		}
+	}
+	if given != 1 {
+		return r.toolFailure(Fail(http.StatusBadRequest, "invalid_arguments", "give exactly one of undo_id, proposal_id and group_id"))
 	}
 	ctx = asAgent(ctx)
+	if a.GroupID != "" {
+		withdrawn, err := r.WithdrawGroup(ctx, c, a.GroupID)
+		if err != nil {
+			return r.toolFailure(err)
+		}
+		return r.toolResult(map[string]any{"group": a.GroupID, "withdrawn": withdrawn})
+	}
 	if a.ProposalID != "" {
 		if err := r.Withdraw(ctx, c, a.ProposalID); err != nil {
 			return r.toolFailure(err)
@@ -504,9 +528,28 @@ func (r *Registry[C]) toolPropose(ctx context.Context, c C, agent string, args j
 		Action string          `json:"action"`
 		Object string          `json:"object"`
 		Params json.RawMessage `json:"params"`
+		Title  string          `json:"title"`
+		Drafts []BatchDraft    `json:"drafts"`
 	}
 	if err := decodeArgs(args, &a); err != nil {
 		return r.toolFailure(err)
+	}
+	if a.Drafts != nil {
+		if a.Action != "" || a.Object != "" || len(a.Params) > 0 {
+			return r.toolFailure(Fail(http.StatusBadRequest, "invalid_arguments", "give action or drafts, not both"))
+		}
+		group, drafts, err := r.ProposeBatch(asAgent(ctx), c, agent, a.Title, a.Drafts)
+		if err != nil {
+			return r.toolFailure(err)
+		}
+		ids := make([]string, len(drafts))
+		for i, d := range drafts {
+			ids[i] = d.ID
+		}
+		return r.toolResult(map[string]any{"group": group, "proposals": ids, "expires_at": drafts[0].ExpiresAt})
+	}
+	if a.Title != "" {
+		return r.toolFailure(Fail(http.StatusBadRequest, "invalid_arguments", "title goes with drafts"))
 	}
 	if err := required(map[string]string{"action": a.Action}); err != nil {
 		return r.toolFailure(err)

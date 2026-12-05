@@ -2163,7 +2163,7 @@
           ]
         },
         "undo": {
-          "id": "undo_62820cb3d722911846e4566ed67c5450",
+          "id": "undo_d28889c0766d0fe3e6bdb8e983830072",
           "expires_at": "2026-11-27T08:00:00Z"
         }
       }
@@ -2224,7 +2224,7 @@
     {
       "module": "sales",
       "method": "POST",
-      "path": "/v1/undo/undo_62820cb3d722911846e4566ed67c5450",
+      "path": "/v1/undo/undo_d28889c0766d0fe3e6bdb8e983830072",
       "body": "{}",
       "status": 200,
       "response": {
@@ -2277,7 +2277,7 @@
       "response": {
         "proposals": [
           {
-            "id": "proposal_bee60704532310107f2b7e6e74326c13",
+            "id": "proposal_e1182790ab01e42bdcc0ea5084898937",
             "action": "ticket.send",
             "object": "sales:deal:deal_0002",
             "revision": 3,
@@ -2289,7 +2289,7 @@
             "expires_at": "2026-12-03T08:01:00Z"
           },
           {
-            "id": "proposal_99e01f63386dc99be1a5dc1ea16266ea",
+            "id": "proposal_4d9d763fc88afd556ee04c5eae2c46eb",
             "action": "ticket.send",
             "object": "sales:deal:deal_0002",
             "revision": 3,
@@ -2306,7 +2306,7 @@
     {
       "module": "sales",
       "method": "POST",
-      "path": "/v1/proposals/proposal_99e01f63386dc99be1a5dc1ea16266ea/confirm",
+      "path": "/v1/proposals/proposal_4d9d763fc88afd556ee04c5eae2c46eb/confirm",
       "body": "{\"params\":{\"title\":\"Quote, revised\"}}",
       "status": 200,
       "response": {
@@ -2354,12 +2354,204 @@
     {
       "module": "sales",
       "method": "POST",
-      "path": "/v1/proposals/proposal_bee60704532310107f2b7e6e74326c13/dismiss",
+      "path": "/v1/proposals/proposal_e1182790ab01e42bdcc0ea5084898937/dismiss",
       "body": "{}",
       "status": 200,
       "response": {
-        "id": "proposal_bee60704532310107f2b7e6e74326c13",
+        "id": "proposal_e1182790ab01e42bdcc0ea5084898937",
         "status": "dismissed"
+      }
+    },
+    {
+      "module": "sales",
+      "method": "GET",
+      "path": "/v1/proposals",
+      "status": 200,
+      "response": {
+        "proposals": [
+          {
+            "id": "proposal_4ecefc1a751f967f84615a626352410b",
+            "action": "ticket.send",
+            "object": "sales:deal:deal_0002",
+            "revision": 4,
+            "params": {
+              "title": "B"
+            },
+            "agent": "agent:fixture",
+            "created_at": "2026-11-26T08:03:00.001Z",
+            "expires_at": "2026-12-03T08:03:00Z",
+            "group": {
+              "id": "group_0a86915fc41b359721728036f0df30f2",
+              "title": "Two more"
+            }
+          },
+          {
+            "id": "proposal_e7058f120d25e20ef769ebed557bd721",
+            "action": "ticket.send",
+            "object": "sales:deal:deal_0002",
+            "revision": 4,
+            "params": {
+              "title": "A"
+            },
+            "agent": "agent:fixture",
+            "created_at": "2026-11-26T08:03:00Z",
+            "expires_at": "2026-12-03T08:03:00Z",
+            "group": {
+              "id": "group_0a86915fc41b359721728036f0df30f2",
+              "title": "Two more"
+            }
+          },
+          {
+            "id": "proposal_0d486e86c8af0b7b87e5f67c5a1c1345",
+            "action": "ticket.send",
+            "object": "sales:deal:deal_0002",
+            "revision": 4,
+            "params": {
+              "title": "B"
+            },
+            "agent": "agent:fixture",
+            "created_at": "2026-11-26T08:02:00.001Z",
+            "expires_at": "2026-12-03T08:02:00Z",
+            "group": {
+              "id": "group_5d7a13f2f4e68dd7056d64cfd8c2ee48",
+              "title": "Two tickets"
+            }
+          },
+          {
+            "id": "proposal_3c3ab5f22ce9879ec8dce0e47360b566",
+            "action": "ticket.send",
+            "object": "sales:deal:deal_0002",
+            "revision": 4,
+            "params": {
+              "title": "A"
+            },
+            "agent": "agent:fixture",
+            "created_at": "2026-11-26T08:02:00Z",
+            "expires_at": "2026-12-03T08:02:00Z",
+            "group": {
+              "id": "group_5d7a13f2f4e68dd7056d64cfd8c2ee48",
+              "title": "Two tickets"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "module": "sales",
+      "method": "POST",
+      "path": "/v1/proposals/groups/group_5d7a13f2f4e68dd7056d64cfd8c2ee48/confirm",
+      "body": "{}",
+      "status": 200,
+      "response": {
+        "results": [
+          {
+            "proposal": "proposal_3c3ab5f22ce9879ec8dce0e47360b566",
+            "object": {
+              "ref": "sales:deal:deal_0002",
+              "type": "deal",
+              "title": "Line 2 upgrade",
+              "revision": 5,
+              "properties": {
+                "account": "sales:account:acc_0001",
+                "amount": 12000000,
+                "band": "C",
+                "name": "Line 2 upgrade",
+                "notes": "",
+                "score": 0,
+                "stage": "线索"
+              },
+              "actions": [
+                {
+                  "action": "deal.set_discount",
+                  "allowed": false,
+                  "reason": "forbidden"
+                },
+                {
+                  "action": "deal.set_stage",
+                  "allowed": true,
+                  "open": {
+                    "to": [
+                      "商机"
+                    ]
+                  }
+                },
+                {
+                  "action": "record.add",
+                  "allowed": true
+                },
+                {
+                  "action": "ticket.send",
+                  "allowed": true
+                }
+              ]
+            }
+          },
+          {
+            "proposal": "proposal_0d486e86c8af0b7b87e5f67c5a1c1345",
+            "object": {
+              "ref": "sales:deal:deal_0002",
+              "type": "deal",
+              "title": "Line 2 upgrade",
+              "revision": 6,
+              "properties": {
+                "account": "sales:account:acc_0001",
+                "amount": 12000000,
+                "band": "C",
+                "name": "Line 2 upgrade",
+                "notes": "",
+                "score": 0,
+                "stage": "线索"
+              },
+              "actions": [
+                {
+                  "action": "deal.set_discount",
+                  "allowed": false,
+                  "reason": "forbidden"
+                },
+                {
+                  "action": "deal.set_stage",
+                  "allowed": true,
+                  "open": {
+                    "to": [
+                      "商机"
+                    ]
+                  }
+                },
+                {
+                  "action": "record.add",
+                  "allowed": true
+                },
+                {
+                  "action": "ticket.send",
+                  "allowed": true
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "module": "sales",
+      "method": "POST",
+      "path": "/v1/proposals/groups/group_0a86915fc41b359721728036f0df30f2/dismiss",
+      "body": "{}",
+      "status": 200,
+      "response": {
+        "dismissed": [
+          "proposal_e7058f120d25e20ef769ebed557bd721",
+          "proposal_4ecefc1a751f967f84615a626352410b"
+        ]
+      }
+    },
+    {
+      "module": "sales",
+      "method": "POST",
+      "path": "/v1/proposals/groups/group_0a86915fc41b359721728036f0df30f2/dismiss",
+      "body": "{}",
+      "status": 409,
+      "response": {
+        "error": "proposal_closed"
       }
     }
   ],
@@ -3644,7 +3836,7 @@
         },
         "undo": {
           "expires_at": "2026-11-27T08:00:00Z",
-          "id": "undo_62820cb3d722911846e4566ed67c5450"
+          "id": "undo_d28889c0766d0fe3e6bdb8e983830072"
         }
       }
     },
@@ -3709,7 +3901,7 @@
       "op": "undo",
       "token": "person",
       "args": {
-        "id": "undo_62820cb3d722911846e4566ed67c5450",
+        "id": "undo_d28889c0766d0fe3e6bdb8e983830072",
         "module": "sales"
       },
       "result": {
@@ -3768,7 +3960,7 @@
             "agent": "agent:fixture",
             "created_at": "2026-11-26T08:01:00Z",
             "expires_at": "2026-12-03T08:01:00Z",
-            "id": "proposal_bee60704532310107f2b7e6e74326c13",
+            "id": "proposal_e1182790ab01e42bdcc0ea5084898937",
             "object": "sales:deal:deal_0002",
             "params": {
               "title": "Visit"
@@ -3780,7 +3972,7 @@
             "agent": "agent:fixture",
             "created_at": "2026-11-26T08:00:00Z",
             "expires_at": "2026-12-03T08:00:00Z",
-            "id": "proposal_99e01f63386dc99be1a5dc1ea16266ea",
+            "id": "proposal_4d9d763fc88afd556ee04c5eae2c46eb",
             "object": "sales:deal:deal_0002",
             "params": {
               "title": "Quote"
@@ -3800,7 +3992,7 @@
             "title": "Quote, revised"
           }
         },
-        "id": "proposal_99e01f63386dc99be1a5dc1ea16266ea",
+        "id": "proposal_4d9d763fc88afd556ee04c5eae2c46eb",
         "module": "sales"
       },
       "result": {
@@ -3850,10 +4042,211 @@
       "op": "dismiss",
       "token": "person",
       "args": {
-        "id": "proposal_bee60704532310107f2b7e6e74326c13",
+        "id": "proposal_e1182790ab01e42bdcc0ea5084898937",
         "module": "sales"
       },
       "result": {}
+    },
+    {
+      "name": "proposals in groups",
+      "op": "proposals",
+      "token": "person",
+      "args": {
+        "module": "sales"
+      },
+      "result": {
+        "proposals": [
+          {
+            "action": "ticket.send",
+            "agent": "agent:fixture",
+            "created_at": "2026-11-26T08:03:00.001Z",
+            "expires_at": "2026-12-03T08:03:00Z",
+            "group": {
+              "id": "group_0a86915fc41b359721728036f0df30f2",
+              "title": "Two more"
+            },
+            "id": "proposal_4ecefc1a751f967f84615a626352410b",
+            "object": "sales:deal:deal_0002",
+            "params": {
+              "title": "B"
+            },
+            "revision": 4
+          },
+          {
+            "action": "ticket.send",
+            "agent": "agent:fixture",
+            "created_at": "2026-11-26T08:03:00Z",
+            "expires_at": "2026-12-03T08:03:00Z",
+            "group": {
+              "id": "group_0a86915fc41b359721728036f0df30f2",
+              "title": "Two more"
+            },
+            "id": "proposal_e7058f120d25e20ef769ebed557bd721",
+            "object": "sales:deal:deal_0002",
+            "params": {
+              "title": "A"
+            },
+            "revision": 4
+          },
+          {
+            "action": "ticket.send",
+            "agent": "agent:fixture",
+            "created_at": "2026-11-26T08:02:00.001Z",
+            "expires_at": "2026-12-03T08:02:00Z",
+            "group": {
+              "id": "group_5d7a13f2f4e68dd7056d64cfd8c2ee48",
+              "title": "Two tickets"
+            },
+            "id": "proposal_0d486e86c8af0b7b87e5f67c5a1c1345",
+            "object": "sales:deal:deal_0002",
+            "params": {
+              "title": "B"
+            },
+            "revision": 4
+          },
+          {
+            "action": "ticket.send",
+            "agent": "agent:fixture",
+            "created_at": "2026-11-26T08:02:00Z",
+            "expires_at": "2026-12-03T08:02:00Z",
+            "group": {
+              "id": "group_5d7a13f2f4e68dd7056d64cfd8c2ee48",
+              "title": "Two tickets"
+            },
+            "id": "proposal_3c3ab5f22ce9879ec8dce0e47360b566",
+            "object": "sales:deal:deal_0002",
+            "params": {
+              "title": "A"
+            },
+            "revision": 4
+          }
+        ]
+      }
+    },
+    {
+      "name": "confirm a group",
+      "op": "confirm group",
+      "token": "person",
+      "args": {
+        "id": "group_5d7a13f2f4e68dd7056d64cfd8c2ee48",
+        "module": "sales"
+      },
+      "result": {
+        "results": [
+          {
+            "object": {
+              "actions": [
+                {
+                  "action": "deal.set_discount",
+                  "allowed": false,
+                  "reason": "forbidden"
+                },
+                {
+                  "action": "deal.set_stage",
+                  "allowed": true,
+                  "open": {
+                    "to": [
+                      "商机"
+                    ]
+                  }
+                },
+                {
+                  "action": "record.add",
+                  "allowed": true
+                },
+                {
+                  "action": "ticket.send",
+                  "allowed": true
+                }
+              ],
+              "properties": {
+                "account": "sales:account:acc_0001",
+                "amount": 12000000,
+                "band": "C",
+                "name": "Line 2 upgrade",
+                "notes": "",
+                "score": 0,
+                "stage": "线索"
+              },
+              "ref": "sales:deal:deal_0002",
+              "revision": 5,
+              "title": "Line 2 upgrade",
+              "type": "deal"
+            },
+            "proposal": "proposal_3c3ab5f22ce9879ec8dce0e47360b566"
+          },
+          {
+            "object": {
+              "actions": [
+                {
+                  "action": "deal.set_discount",
+                  "allowed": false,
+                  "reason": "forbidden"
+                },
+                {
+                  "action": "deal.set_stage",
+                  "allowed": true,
+                  "open": {
+                    "to": [
+                      "商机"
+                    ]
+                  }
+                },
+                {
+                  "action": "record.add",
+                  "allowed": true
+                },
+                {
+                  "action": "ticket.send",
+                  "allowed": true
+                }
+              ],
+              "properties": {
+                "account": "sales:account:acc_0001",
+                "amount": 12000000,
+                "band": "C",
+                "name": "Line 2 upgrade",
+                "notes": "",
+                "score": 0,
+                "stage": "线索"
+              },
+              "ref": "sales:deal:deal_0002",
+              "revision": 6,
+              "title": "Line 2 upgrade",
+              "type": "deal"
+            },
+            "proposal": "proposal_0d486e86c8af0b7b87e5f67c5a1c1345"
+          }
+        ]
+      }
+    },
+    {
+      "name": "dismiss a group",
+      "op": "dismiss group",
+      "token": "person",
+      "args": {
+        "id": "group_0a86915fc41b359721728036f0df30f2",
+        "module": "sales"
+      },
+      "result": {
+        "dismissed": [
+          "proposal_e7058f120d25e20ef769ebed557bd721",
+          "proposal_4ecefc1a751f967f84615a626352410b"
+        ]
+      }
+    },
+    {
+      "name": "a group that's closed",
+      "op": "dismiss group",
+      "token": "person",
+      "args": {
+        "id": "group_0a86915fc41b359721728036f0df30f2",
+        "module": "sales"
+      },
+      "error": {
+        "status": 409,
+        "code": "proposal_closed"
+      }
     },
     {
       "name": "a service's own token",
