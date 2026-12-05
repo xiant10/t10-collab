@@ -47,20 +47,40 @@ type Memory struct {
 	rows []ontology.Proposal
 }
 
-func (m *Memory) CreateProposal(_ context.Context, p ontology.Proposal, limit int, now time.Time) error {
+func (m *Memory) CreateProposal(ctx context.Context, p ontology.Proposal, limit int, now time.Time) error {
+	return m.CreateProposals(ctx, []ontology.Proposal{p}, limit, now)
+}
+
+// CreateProposals stores a batch, one person's, all or none.
+func (m *Memory) CreateProposals(_ context.Context, ps []ontology.Proposal, limit int, now time.Time) error {
+	if len(ps) == 0 {
+		return nil
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	open := 0
 	for _, r := range m.rows {
-		if r.Tenant == p.Tenant && r.User == p.User && r.State == "open" && now.Before(r.ExpiresAt) {
+		if r.Tenant == ps[0].Tenant && r.User == ps[0].User && r.State == "open" && now.Before(r.ExpiresAt) {
 			open++
 		}
 	}
-	if open >= limit {
+	if open+len(ps) > limit {
 		return ontology.ErrTooManyProposals
 	}
-	m.rows = append(m.rows, p)
+	m.rows = append(m.rows, ps...)
 	return nil
+}
+
+func (m *Memory) GroupProposals(_ context.Context, tenant, user, group string) ([]ontology.Proposal, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := []ontology.Proposal{}
+	for _, r := range m.rows {
+		if r.Tenant == tenant && r.User == user && r.Group != nil && r.Group.ID == group {
+			out = append(out, r)
+		}
+	}
+	return out, nil
 }
 
 func (m *Memory) OpenProposals(_ context.Context, tenant, user string, now time.Time) ([]ontology.Proposal, error) {
@@ -152,6 +172,15 @@ type Postgres struct {
 func (s Postgres) table() string { return s.Schema + ".ontology_proposals" }
 
 func (s Postgres) CreateProposal(ctx context.Context, p ontology.Proposal, limit int, now time.Time) error {
+	return s.CreateProposals(ctx, []ontology.Proposal{p}, limit, now)
+}
+
+// CreateProposals stores a batch, one person's, all or none, in one transaction.
+func (s Postgres) CreateProposals(ctx context.Context, ps []ontology.Proposal, limit int, now time.Time) error {
+	if len(ps) == 0 {
+		return nil
+	}
+	p := ps[0]
 	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		// One person's drafts are counted one request at a time.
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, s.table()+"|"+p.Tenant+"|"+p.User); err != nil {
@@ -162,21 +191,40 @@ func (s Postgres) CreateProposal(ctx context.Context, p ontology.Proposal, limit
 			p.Tenant, p.User, now).Scan(&open); err != nil {
 			return err
 		}
-		if open >= limit {
+		if open+len(ps) > limit {
 			return ontology.ErrTooManyProposals
 		}
-		_, err := tx.Exec(ctx, fmt.Sprintf(`INSERT INTO %s (tenant_id,id,user_id,agent,action,object,revision,params,state,created_at,expires_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'open',$9,$10)`, s.table()),
-			p.Tenant, p.ID, p.User, p.Agent, p.Action, p.Object, p.Revision, string(p.Params), p.CreatedAt, p.ExpiresAt)
-		return err
+		for _, p := range ps {
+			var groupID, groupTitle *string
+			if p.Group != nil {
+				groupID, groupTitle = &p.Group.ID, &p.Group.Title
+			}
+			if _, err := tx.Exec(ctx, fmt.Sprintf(`INSERT INTO %s (tenant_id,id,user_id,agent,action,object,revision,params,state,created_at,expires_at,group_id,group_title) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'open',$9,$10,$11,$12)`, s.table()),
+				p.Tenant, p.ID, p.User, p.Agent, p.Action, p.Object, p.Revision, string(p.Params), p.CreatedAt, p.ExpiresAt, groupID, groupTitle); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 
-const columns = `id,tenant_id,user_id,agent,action,object,revision,params,state,created_at,expires_at,decided_at`
+func (s Postgres) GroupProposals(ctx context.Context, tenant, user, group string) ([]ontology.Proposal, error) {
+	return s.list(ctx, fmt.Sprintf(`SELECT %s FROM %s WHERE tenant_id=$1 AND user_id=$2 AND group_id=$3 ORDER BY created_at, id`, columns, s.table()), tenant, user, group)
+}
+
+const columns = `id,tenant_id,user_id,agent,action,object,revision,params,state,created_at,expires_at,decided_at,group_id,group_title`
 
 func scan(row pgx.Row) (ontology.Proposal, error) {
 	var p ontology.Proposal
 	var params []byte
-	err := row.Scan(&p.ID, &p.Tenant, &p.User, &p.Agent, &p.Action, &p.Object, &p.Revision, &params, &p.State, &p.CreatedAt, &p.ExpiresAt, &p.DecidedAt)
+	var groupID, groupTitle *string
+	err := row.Scan(&p.ID, &p.Tenant, &p.User, &p.Agent, &p.Action, &p.Object, &p.Revision, &params, &p.State, &p.CreatedAt, &p.ExpiresAt, &p.DecidedAt, &groupID, &groupTitle)
+	if groupID != nil {
+		p.Group = &ontology.ProposalGroup{ID: *groupID}
+		if groupTitle != nil {
+			p.Group.Title = *groupTitle
+		}
+	}
 	p.Params = params
 	return p, err
 }

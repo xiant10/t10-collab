@@ -23,6 +23,21 @@ type Error struct {
 	// properties for an unknown one, at most MaxAllowed of them.
 	Allowed       []string
 	AllowedCapped bool
+	// Drafts are the refused drafts of a batch, each by its index.
+	Drafts []DraftError
+}
+
+// DraftError is one refused draft of a batch: its index, and the refusal a
+// single proposal of it gets, with what would fit.
+type DraftError struct {
+	Index         int          `json:"index"`
+	Code          string       `json:"code"`
+	Message       string       `json:"message,omitempty"`
+	Errors        []FieldError `json:"errors,omitempty"`
+	Revision      *int64       `json:"revision,omitempty"`
+	Needs         *Needs       `json:"needs,omitempty"`
+	Allowed       []string     `json:"allowed,omitempty"`
+	AllowedCapped bool         `json:"allowed_capped,omitempty"`
 }
 
 // Needs is what an action's declared When needs of an object: its property,
@@ -64,6 +79,9 @@ func (e *Error) details() map[string]any {
 	}
 	if e.Needs != nil {
 		out["needs"] = e.Needs
+	}
+	if len(e.Drafts) > 0 {
+		out["drafts"] = e.Drafts
 	}
 	if e.Allowed != nil {
 		out["allowed"] = e.Allowed

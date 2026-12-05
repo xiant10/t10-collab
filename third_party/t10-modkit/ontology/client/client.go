@@ -431,6 +431,33 @@ func (c *Client) Confirm(ctx context.Context, token, module, id string, body ont
 	return out, c.do(ctx, token, m, "POST", "/v1/proposals/"+url.PathEscape(id)+"/confirm", body, nil, &out)
 }
 
+// ConfirmGroup confirms a group's open drafts one after another, answering
+// each draft's result; a refused one stays open.
+func (c *Client) ConfirmGroup(ctx context.Context, token, module, id string) ([]ontology.GroupResult, error) {
+	var out struct {
+		Results []ontology.GroupResult `json:"results"`
+	}
+	m, err := c.module(module)
+	if err != nil {
+		return nil, err
+	}
+	err = c.do(ctx, token, m, "POST", "/v1/proposals/groups/"+url.PathEscape(id)+"/confirm", map[string]any{}, nil, &out)
+	return out.Results, err
+}
+
+// DismissGroup dismisses a group's open drafts, answering their IDs.
+func (c *Client) DismissGroup(ctx context.Context, token, module, id string) ([]string, error) {
+	var out struct {
+		Dismissed []string `json:"dismissed"`
+	}
+	m, err := c.module(module)
+	if err != nil {
+		return nil, err
+	}
+	err = c.do(ctx, token, m, "POST", "/v1/proposals/groups/"+url.PathEscape(id)+"/dismiss", map[string]any{}, nil, &out)
+	return out.Dismissed, err
+}
+
 // Dismiss closes a draft with no other effect.
 func (c *Client) Dismiss(ctx context.Context, token, module, id string) error {
 	m, err := c.module(module)

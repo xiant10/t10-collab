@@ -45,6 +45,8 @@ func (r *Registry[C]) ProposalRoutes() []Route {
 		{"GET /v1/proposals", r.withCaller(false, r.serveProposals)},
 		{"POST /v1/proposals/{id}/confirm", r.withCaller(false, r.serveConfirm)},
 		{"POST /v1/proposals/{id}/dismiss", r.withCaller(false, r.serveDismiss)},
+		{"POST /v1/proposals/groups/{id}/confirm", r.withCaller(false, r.serveConfirmGroup)},
+		{"POST /v1/proposals/groups/{id}/dismiss", r.withCaller(false, r.serveDismissGroup)},
 	}
 }
 
@@ -244,6 +246,24 @@ func (r *Registry[C]) serveConfirm(w http.ResponseWriter, req *http.Request, c C
 		return
 	}
 	httpjson.Write(w, http.StatusOK, out)
+}
+
+func (r *Registry[C]) serveConfirmGroup(w http.ResponseWriter, req *http.Request, c C) {
+	results, err := r.ConfirmGroup(req.Context(), c, req.PathValue("id"))
+	if err != nil {
+		WriteError(w, err)
+		return
+	}
+	httpjson.Write(w, http.StatusOK, map[string]any{"results": results})
+}
+
+func (r *Registry[C]) serveDismissGroup(w http.ResponseWriter, req *http.Request, c C) {
+	dismissed, err := r.DismissGroup(req.Context(), c, req.PathValue("id"))
+	if err != nil {
+		WriteError(w, err)
+		return
+	}
+	httpjson.Write(w, http.StatusOK, map[string]any{"dismissed": dismissed})
 }
 
 func (r *Registry[C]) serveDismiss(w http.ResponseWriter, req *http.Request, c C) {

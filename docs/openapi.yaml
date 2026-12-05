@@ -413,6 +413,24 @@ paths:
       responses:
         "204": {description: Dismissed}
         default: {$ref: "#/components/responses/Error"}
+  /v1/proposals/groups/{id}/confirm:
+    parameters:
+      - {$ref: "#/components/parameters/id"}
+    post:
+      summary: Confirm a group's open drafts one after another; a refused one stays open
+      operationId: confirmProposalGroup
+      responses:
+        "200": {description: "{results}: each draft's applied object or its refusal"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/proposals/groups/{id}/dismiss:
+    parameters:
+      - {$ref: "#/components/parameters/id"}
+    post:
+      summary: Dismiss a group's open drafts
+      operationId: dismissProposalGroup
+      responses:
+        "200": {description: "{dismissed}: the drafts dismissed"}
+        default: {$ref: "#/components/responses/Error"}
   /v1/work-items:
     post:
       summary: Create an item, optionally sending it at once

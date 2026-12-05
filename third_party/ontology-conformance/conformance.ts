@@ -760,6 +760,56 @@ export async function runSuite(base: string, config: Config, log: (line: string)
 		const again = await tool(`${prefix}_withdraw`, { proposal_id: id });
 		must(again.error === "proposal_closed", `withdrawing it again answered ${again.error ?? "a result"}`);
 	});
+	const batchOf = async (n: number, extra: Json[] = []): Promise<Json[]> => {
+		const b = await body(config.apply);
+		const one = { action: config.apply.action, ...(b.object ? { object: b.object } : {}), params: b.params };
+		return [...Array.from({ length: n }, () => one), ...extra];
+	};
+	const openCount = async () => ((await call("GET", "/v1/proposals", person)).body?.proposals ?? []).length;
+	await check("a batch is one group, and a refused batch stores nothing", async () => {
+		const before = await openCount();
+		const refused = await tool(`${prefix}_propose`, { title: "Conformance refused batch", drafts: await batchOf(1, [{ action: "conformance.nothing", params: {} }]) });
+		must(refused.error === "invalid_params" && Array.isArray(refused.details?.drafts) && refused.details.drafts[0]?.index === 1, `a batch with an unknown action answered ${refused.text.slice(0, 300)}`);
+		must((await openCount()) === before, "a refused batch stored drafts");
+		const made = await toolData(`${prefix}_propose`, { title: "Conformance batch", drafts: await batchOf(2) });
+		must(typeof made.group?.id === "string" && made.group.title === "Conformance batch" && made.proposals?.length === 2, `a batch answered ${JSON.stringify(made)}`);
+		const listed = (await call("GET", "/v1/proposals", person)).body.proposals.filter((p: Json) => p.group?.id === made.group.id);
+		must(listed.length === 2, `GET /v1/proposals lists ${listed.length} drafts with the group`);
+		const both = await tool(`${prefix}_propose`, { action: config.apply.action, title: "x", drafts: await batchOf(2) });
+		must(both.error === "invalid_arguments", `action and drafts together answered ${both.error ?? "a draft"}`);
+	});
+	await check("a group confirm answers every draft and applies each it can", async () => {
+		const made = await toolData(`${prefix}_propose`, { title: "Conformance confirm", drafts: await batchOf(2) });
+		const other = await call("POST", `/v1/proposals/groups/${encodeURIComponent(made.group.id)}/confirm`, outsider);
+		must(other.status === 404, `someone else's group confirm answered ${other.status}`);
+		const done = await call("POST", `/v1/proposals/groups/${encodeURIComponent(made.group.id)}/confirm`, person);
+		must(done.status === 200 && done.body.results?.length === 2 && done.body.results.every((r: Json) => r.object), `the group confirm answered ${done.status} ${done.text.slice(0, 300)}`);
+		const again = await call("POST", `/v1/proposals/groups/${encodeURIComponent(made.group.id)}/dismiss`, person);
+		must(again.status === 409 && again.body?.error === "proposal_closed", `dismissing a confirmed group answered ${again.status}`);
+		if (config.apply.object) {
+			// Someone changes the object first: every draft is answered, and any refused, such as stale, is kept open.
+			const stale = await toolData(`${prefix}_propose`, { title: "Conformance stale", drafts: await batchOf(2) });
+			must((await apply(config.apply)).status === 200, "applying the apply fixture failed");
+			const answered = await call("POST", `/v1/proposals/groups/${encodeURIComponent(stale.group.id)}/confirm`, person);
+			must(answered.status === 200 && answered.body.results?.length === 2, `a group whose object changed answered ${answered.text.slice(0, 300)}`);
+			const kept = answered.body.results.filter((r: Json) => r.error).map((r: Json) => r.proposal);
+			const open = (await call("GET", "/v1/proposals", person)).body.proposals.map((p: Json) => p.id);
+			must(answered.body.results.every((r: Json) => r.object || r.error), "a draft is answered with neither its object nor its refusal");
+			must(kept.every((id: string) => open.includes(id)), `refused drafts ${kept} aren't all kept open`);
+			await call("POST", `/v1/proposals/groups/${encodeURIComponent(stale.group.id)}/dismiss`, person);
+		}
+	});
+	await check("a group dismiss closes its open drafts, and withdraw takes a group", async () => {
+		const made = await toolData(`${prefix}_propose`, { title: "Conformance dismiss", drafts: await batchOf(2) });
+		const dismissed = await call("POST", `/v1/proposals/groups/${encodeURIComponent(made.group.id)}/dismiss`, person);
+		must(dismissed.status === 200 && dismissed.body.dismissed?.length === 2, `the group dismiss answered ${dismissed.text.slice(0, 300)}`);
+		const second = await toolData(`${prefix}_propose`, { title: "Conformance withdraw", drafts: await batchOf(2) });
+		const withdrawn = await toolData(`${prefix}_withdraw`, { group_id: second.group.id });
+		must(withdrawn.withdrawn?.length === 2, `withdrawing a group answered ${JSON.stringify(withdrawn)}`);
+		const closed = (await toolData(`${prefix}_activity`, {})).closed.filter((e: Json) => e.group?.id === second.group.id && e.status === "withdrawn");
+		must(closed.length === 2, `activity lists ${closed.length} of the group withdrawn`);
+	});
+
 	await check("activity reports how drafts ended, an agent's withdrawal apart from the person's dismissal", async () => {
 		const b = await body(config.apply);
 		const draft = async () => (await toolData(`${prefix}_propose`, { action: config.apply.action, ...(b.object ? { object: b.object } : {}), params: b.params })).proposal;
@@ -1194,6 +1244,8 @@ const breaks: Record<string, string> = {
 	"count-by": "count_by counts add up to the total",
 	"closed-status": "activity reports how drafts ended",
 	"tool-meta": "generated tools name their module and role in _meta",
+	"group-stop": "a group confirm answers every draft",
+	"batch-partial": "a batch is one group, and a refused batch stores nothing",
 };
 
 // Configs that don't fit the unbroken stub, and the check each must fail first.

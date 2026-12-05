@@ -31,6 +31,15 @@ type Proposal struct {
 	ExpiresAt time.Time
 	// DecidedAt is when it left open, for a closed draft.
 	DecidedAt *time.Time
+	// Group is the batch it was drafted in, if it was.
+	Group *ProposalGroup
+}
+
+// ProposalGroup is a batch of drafts an agent made in one call, confirmed or
+// dismissed together or one by one.
+type ProposalGroup struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
 }
 
 // ProposalStore keeps drafts in the module's database. ontology/proposals has
@@ -39,6 +48,12 @@ type ProposalStore interface {
 	// CreateProposal stores an open draft, or ErrTooManyProposals when the
 	// person already has limit open ones that haven't expired.
 	CreateProposal(ctx context.Context, p Proposal, limit int, now time.Time) error
+	// CreateProposals stores a batch as one: all of them, or, when the person
+	// hasn't room for all under limit, none, with ErrTooManyProposals.
+	CreateProposals(ctx context.Context, ps []Proposal, limit int, now time.Time) error
+	// GroupProposals are one person's drafts of a group in any state, oldest
+	// first, and none for someone else's.
+	GroupProposals(ctx context.Context, tenant, user, group string) ([]Proposal, error)
 	// OpenProposals are one person's open, unexpired drafts, newest first.
 	OpenProposals(ctx context.Context, tenant, user string, now time.Time) ([]Proposal, error)
 	// GetProposal is one of the person's drafts in any state, or ErrNotFound,

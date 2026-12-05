@@ -131,6 +131,39 @@ func exercise(t *testing.T, s ontology.ProposalStore) {
 	if old, _ := s.ClosedProposals(ctx, "t1", "u1", now.Add(90*time.Minute), later); len(old) != 1 || old[0].ID != "p_2" {
 		t.Fatalf("since: %+v", old)
 	}
+	// A batch is stored all or none, and reads back with its group.
+	group := &ontology.ProposalGroup{ID: "grp_1", Title: "Close these"}
+	batch := []ontology.Proposal{draft("pg_1", "u3", now), draft("pg_2", "u3", now.Add(time.Second)), draft("pg_3", "u3", now.Add(2*time.Second))}
+	for i := range batch {
+		batch[i].Group = group
+	}
+	if err := s.CreateProposals(ctx, batch, 2, now); !errors.Is(err, ontology.ErrTooManyProposals) {
+		t.Fatalf("a batch over the limit: %v", err)
+	}
+	if open, _ := s.OpenProposals(ctx, "t1", "u3", now); len(open) != 0 {
+		t.Fatalf("an over-limit batch stored %d", len(open))
+	}
+	if err := s.CreateProposals(ctx, batch, 50, now); err != nil {
+		t.Fatal(err)
+	}
+	open, _ = s.OpenProposals(ctx, "t1", "u3", now)
+	if len(open) != 3 || open[0].Group == nil || *open[0].Group != *group {
+		t.Fatalf("open with group: %+v", open)
+	}
+	members, err := s.GroupProposals(ctx, "t1", "u3", "grp_1")
+	if err != nil || len(members) != 3 || members[0].ID != "pg_1" || members[2].ID != "pg_3" {
+		t.Fatalf("group, oldest first: %+v %v", members, err)
+	}
+	if other, _ := s.GroupProposals(ctx, "t1", "u1", "grp_1"); len(other) != 0 {
+		t.Fatalf("someone else's group: %+v", other)
+	}
+	if err := s.DecideProposal(ctx, "t1", "u3", "pg_1", "open", "dismissed", later); err != nil {
+		t.Fatal(err)
+	}
+	if closed, _ := s.ClosedProposals(ctx, "t1", "u3", week, later); len(closed) != 1 || closed[0].Group == nil || closed[0].Group.Title != "Close these" {
+		t.Fatalf("closed with group: %+v", closed)
+	}
+
 	// A withdrawn draft can't be confirmed.
 	if err := s.DecideProposal(ctx, "t1", "u1", "p_2", "open", "confirmed", later); !errors.Is(err, ontology.ErrProposalClosed) {
 		t.Fatalf("confirming a withdrawn draft: %v", err)

@@ -174,6 +174,8 @@ These need a tenant admin, or a member holding `work:admin` from `auth-server`.
 
 Collab serves the workspace's ontology contract (`contracts/ontology/README.md`) over its tasks, work groups, comments and offers, with the routes the contract names: `GET /v1/ontology`, `GET /v1/objects/{type}/{id}`, `POST /v1/objects/{type}/search`, `GET /v1/objects/{type}/{id}/links/{link}`, `POST /v1/objects/resolve`, `POST /v1/actions/{action}/validate` and `/apply`, `GET /v1/undo` and `POST /v1/undo/{id}`, `GET /v1/done`, and `GET /v1/proposals` with `POST /v1/proposals/{id}/confirm` and `/dismiss`. What it declares, who reads what, and each action's tier are in [ontology.md](ontology.md); the core descriptor is pinned in [ontology.json](ontology.json).
 
+Drafts that agents make for a person are confirmed and dismissed at the ontology's proposal routes, `GET /v1/proposals`, `POST /v1/proposals/{id}/confirm` and `/dismiss`, and a batch's together at `POST /v1/proposals/groups/{id}/confirm` and `/dismiss` (the workspace's `contracts/ontology/README.md`).
+
 ## Agent tools (MCP)
 
 `POST /mcp` takes one JSON-RPC message per request (MCP over Streamable HTTP, with no session or stream). `initialize`, `ping` and `tools/list` need no token. `tools/call` needs a delegated token listing `t10-collab`, with the tool's action on the token and on every grant in its chain. Each generated ontology tool (`work_describe`, `work_get` and the rest) lists `_meta["t10/ontology"]`, `{"module": "collab", "tool": "<role>"}`, which ai-gateway's `object_get` reads to open a `collab:` reference; collab's own tools list none.

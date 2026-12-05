@@ -76,6 +76,10 @@ async function run(c: OntologyClient, op: string, a: Record<string, any>): Promi
 		case "dismiss":
 			await c.dismiss(a.module, a.id);
 			return {};
+		case "confirm group":
+			return { results: await c.confirmGroup(a.module, a.id) };
+		case "dismiss group":
+			return { dismissed: await c.dismissGroup(a.module, a.id) };
 	}
 	throw new Error(`unknown op ${op}`);
 }

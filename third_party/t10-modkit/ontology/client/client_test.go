@@ -195,6 +195,12 @@ func run(ctx context.Context, c *client.Client, token, op string, rawArgs json.R
 		return c.Confirm(ctx, token, a.Module, a.ID, a.Body)
 	case "dismiss":
 		return map[string]any{}, c.Dismiss(ctx, token, a.Module, a.ID)
+	case "confirm group":
+		rs, err := c.ConfirmGroup(ctx, token, a.Module, a.ID)
+		return map[string]any{"results": rs}, err
+	case "dismiss group":
+		ds, err := c.DismissGroup(ctx, token, a.Module, a.ID)
+		return map[string]any{"dismissed": ds}, err
 	}
 	return nil, errors.New("unknown op " + op)
 }
@@ -410,6 +416,27 @@ func record(t *testing.T) {
 	add("proposals", "proposals", "person", map[string]any{"module": "sales"})
 	add("confirm with an edit", "confirm", "person", map[string]any{"module": "sales", "id": drafts[0], "body": map[string]any{"params": map[string]any{"title": "Quote, revised"}}})
 	add("dismiss", "dismiss", "person", map[string]any{"module": "sales", "id": drafts[1]})
+	// Two batches, one confirmed and one dismissed as a group.
+	var groups []string
+	for _, title := range []string{"Two tickets", "Two more"} {
+		for _, tool := range m.Registry.Tools() {
+			if tool.Name == "sales_propose" {
+				out := tool.Run(ctx, rep, "agent:fixture", json.RawMessage(`{"title":"`+title+`","drafts":[{"action":"ticket.send","object":"`+dealRef+`","params":{"title":"A"}},{"action":"ticket.send","object":"`+dealRef+`","params":{"title":"B"}}]}`))
+				text := out["content"].([]map[string]any)[0]["text"].(string)
+				text = strings.TrimSuffix(strings.TrimPrefix(text, "<module_record module=\"sales\">\n"), "\n</module_record>")
+				var d struct {
+					Group struct{ ID string } `json:"group"`
+				}
+				_ = json.Unmarshal([]byte(text), &d)
+				groups = append(groups, d.Group.ID)
+			}
+		}
+		now = now.Add(time.Minute)
+	}
+	add("proposals in groups", "proposals", "person", map[string]any{"module": "sales"})
+	add("confirm a group", "confirm group", "person", map[string]any{"module": "sales", "id": groups[0]})
+	add("dismiss a group", "dismiss group", "person", map[string]any{"module": "sales", "id": groups[1]})
+	add("a group that's closed", "dismiss group", "person", map[string]any{"module": "sales", "id": groups[1]})
 	add("a service's own token", "get", "service", map[string]any{"ref": dealRef})
 	add("a delegated token", "apply", "delegated", map[string]any{"module": "sales", "action": "record.add", "request": map[string]any{}})
 	add("a module that isn't loaded", "get", "person", map[string]any{"ref": "crm:deal:c"})
