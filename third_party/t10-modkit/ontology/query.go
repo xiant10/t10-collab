@@ -22,13 +22,31 @@ const (
 	Lt       Op = "lt"
 	Gt       Op = "gt"
 	Contains Op = "contains"
+	// Ne, NotIn, Exists and Or are taken only on a type whose Ops lists them.
+	// Ne and NotIn also keep objects with no value; Exists takes true or false.
+	Ne     Op = "ne"
+	NotIn  Op = "not_in"
+	Exists Op = "exists"
+	// And and Or name the combinations in a descriptor's filter_ops.
+	And Op = "and"
+	Or  Op = "or"
 )
 
-// Filter is a typed filter tree: either And, every one of which holds, or one
-// condition. Value is decoded to the property's type, as Input.Params are, and
-// is a []any for In.
+// BaseOps are what every type's search takes.
+var BaseOps = []Op{Eq, In, Lt, Gt, Contains, And}
+
+// ExtraOps are what a type may add through ObjectType.Ops.
+var ExtraOps = []Op{Ne, NotIn, Exists, Or}
+
+// Me is the filter value that stands for the caller, on a reference to auth:user.
+const Me = "$me"
+
+// Filter is a typed filter tree: either And, every one of which holds, Or, any
+// one of which holds, or one condition. Value is decoded to the property's
+// type, as Input.Params are, a []any for In and NotIn, and a bool for Exists.
 type Filter struct {
 	And      []Filter
+	Or       []Filter
 	Property string
 	Op       Op
 	Value    any
@@ -59,6 +77,28 @@ type Query struct {
 	// ignoring case. Empty when the search has none.
 	Q          string
 	TextSearch []string
+	// CountBy names the enum or boolean property a search counts by, which
+	// the registry answers through the type's Count. Limit is 0 when the
+	// search wants only the counts.
+	CountBy string
+}
+
+// SearchRules are what a search body is checked against, beside the type's properties.
+type SearchRules struct {
+	// DefaultSort orders a search with no sort.
+	DefaultSort Sort
+	// Agent is set for an agent's search, which can't filter or sort on a
+	// sensitive property.
+	Agent bool
+	// TextSearch is the type's TextSearch, which q matches; q on a type
+	// without one is ErrFilterNotAllowed.
+	TextSearch []string
+	// Ops are the extra operators the type takes, of ExtraOps.
+	Ops []Op
+	// User is the caller's user ID, which "$me" stands for.
+	User string
+	// CountBy says whether the type can count by value.
+	CountBy bool
 }
 
 // MaxQ is the longest a search's q may be.
@@ -76,9 +116,10 @@ type searchBody struct {
 		Property string `json:"property"`
 		Desc     bool   `json:"desc"`
 	} `json:"sort"`
-	Limit  *int   `json:"limit"`
-	Cursor string `json:"cursor"`
-	Q      string `json:"q"`
+	Limit   *int   `json:"limit"`
+	Cursor  string `json:"cursor"`
+	Q       string `json:"q"`
+	CountBy string `json:"count_by"`
 }
 
 func invalid(format string, args ...any) *Error {
@@ -86,12 +127,12 @@ func invalid(format string, args ...any) *Error {
 }
 
 // DecodeSearch validates a search body against a type's properties (its
-// core's and tenant layer's) and returns the query. For an agent, a filter or
-// sort on a property with a sensitivity is ErrFilterNotAllowed, whatever the
-// person's own view, so an agent can't learn a masked value from what matches.
-// textSearch is the type's TextSearch, which q matches; q on a type without one
-// is ErrFilterNotAllowed.
-func DecodeSearch(raw []byte, props map[string]Property, defaultSort Sort, agent bool, textSearch []string) (Query, *Error) {
+// core's and tenant layer's) and the rules, and returns the query. For an
+// agent, a filter, sort or count on a property with a sensitivity is
+// ErrFilterNotAllowed, whatever the person's own view, so an agent can't learn
+// a masked value from what matches. An operator the type's Ops doesn't list is
+// ErrFilterNotAllowed too, before the module sees the search.
+func DecodeSearch(raw []byte, props map[string]Property, rules SearchRules) (Query, *Error) {
 	var body searchBody
 	if len(bytes.TrimSpace(raw)) > 0 {
 		d := json.NewDecoder(bytes.NewReader(raw))
@@ -101,10 +142,17 @@ func DecodeSearch(raw []byte, props map[string]Property, defaultSort Sort, agent
 			return Query{}, invalid("the search body isn't valid")
 		}
 	}
-	q := Query{Limit: DefaultLimit, Sort: defaultSort, Agent: agent}
+	agent := rules.Agent
+	q := Query{Limit: DefaultLimit, Sort: rules.DefaultSort, Agent: agent}
+	if body.CountBy != "" {
+		if err := checkCountBy(body.CountBy, props, rules); err != nil {
+			return Query{}, err
+		}
+		q.CountBy = body.CountBy
+	}
 	if body.Limit != nil {
-		if *body.Limit < 1 || *body.Limit > MaxLimit {
-			return Query{}, invalid("limit is from 1 to %d", MaxLimit)
+		if (*body.Limit < 1 && !(*body.Limit == 0 && q.CountBy != "")) || *body.Limit > MaxLimit {
+			return Query{}, invalid("limit is from 1 to %d, or 0 with count_by", MaxLimit)
 		}
 		q.Limit = *body.Limit
 	}
@@ -119,21 +167,21 @@ func DecodeSearch(raw []byte, props map[string]Property, defaultSort Sort, agent
 		q.Sort = Sort{Property: body.Sort.Property, Desc: body.Sort.Desc}
 	}
 	if len(body.Filter) > 0 && string(body.Filter) != "null" {
-		f, err := decodeFilter(body.Filter, props, agent, 0)
+		f, err := filterDecoder{props: props, rules: rules}.decode(body.Filter, 0)
 		if err != nil {
 			return Query{}, err
 		}
 		q.Filter = &f
 	}
 	if q.Q = strings.TrimSpace(body.Q); q.Q != "" {
-		if len(textSearch) == 0 {
+		if len(rules.TextSearch) == 0 {
 			return Query{}, Fail(http.StatusBadRequest, ErrFilterNotAllowed.Code, "this type has no text search")
 		}
 		if utf8.RuneCountInString(q.Q) > MaxQ {
 			return Query{}, invalid("q is at most %d characters", MaxQ)
 		}
 		// Never a sensitive property for an agent, whatever text_search says.
-		for _, name := range textSearch {
+		for _, name := range rules.TextSearch {
 			if !agent || props[name].Sensitivity == "" {
 				q.TextSearch = append(q.TextSearch, name)
 			}
@@ -149,12 +197,64 @@ func DecodeSearch(raw []byte, props map[string]Property, defaultSort Sort, agent
 	return q, nil
 }
 
-func decodeFilter(raw json.RawMessage, props map[string]Property, agent bool, depth int) (Filter, *Error) {
+// MaxCountValues is the most values count_by counts.
+const MaxCountValues = 50
+
+// checkCountBy refuses a count_by the type can't answer: on a type that can't
+// count, on a property that isn't an enum or boolean, on a sensitive one for an
+// agent, or on an enum with more than MaxCountValues values.
+func checkCountBy(name string, props map[string]Property, rules SearchRules) *Error {
+	if !rules.CountBy {
+		return Fail(http.StatusBadRequest, ErrFilterNotAllowed.Code, "this type can't count by value")
+	}
+	var countable []string
+	for _, n := range sortedKeys(props) {
+		p := props[n]
+		if (p.Type == Enum || p.Type == Boolean) && (!rules.Agent || p.Sensitivity == "") {
+			countable = append(countable, n)
+		}
+	}
+	p, ok := props[name]
+	if ok && rules.Agent && p.Sensitivity != "" {
+		return Fail(http.StatusBadRequest, ErrFilterNotAllowed.Code, "an agent can't count by a sensitive property")
+	}
+	if !ok || !slices.Contains(countable, name) {
+		return withAllowed(invalid("count_by: %q isn't an enum or boolean property", name), nonNil(countable))
+	}
+	if len(p.Values) > MaxCountValues {
+		return invalid("count_by: %q has more than %d values", name, MaxCountValues)
+	}
+	return nil
+}
+
+// CountValues are the values a count_by counts, besides a missing one.
+func CountValues(p Property) []any {
+	if p.Type == Boolean {
+		return []any{false, true}
+	}
+	out := make([]any, len(p.Values))
+	for i, v := range p.Values {
+		out[i] = v
+	}
+	return out
+}
+
+type filterDecoder struct {
+	props map[string]Property
+	rules SearchRules
+}
+
+func (fd filterDecoder) allows(op Op) bool {
+	return !slices.Contains(ExtraOps, op) || slices.Contains(fd.rules.Ops, op)
+}
+
+func (fd filterDecoder) decode(raw json.RawMessage, depth int) (Filter, *Error) {
 	if depth > 4 {
 		return Filter{}, invalid("the filter nests too deep")
 	}
 	var node struct {
 		And      []json.RawMessage `json:"and"`
+		Or       []json.RawMessage `json:"or"`
 		Property string            `json:"property"`
 		Op       Op                `json:"op"`
 		Value    json.RawMessage   `json:"value"`
@@ -162,22 +262,36 @@ func decodeFilter(raw json.RawMessage, props map[string]Property, agent bool, de
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.DisallowUnknownFields()
 	if err := d.Decode(&node); err != nil {
-		return Filter{}, invalid("a filter is a condition or {and: [...]}")
+		return Filter{}, invalid("a filter is a condition, {and: [...]} or {or: [...]}")
 	}
-	if node.And != nil {
-		if node.Property != "" || node.Op != "" || len(node.And) == 0 || len(node.And) > 20 {
-			return Filter{}, invalid("and takes 1 to 20 conditions, and nothing beside them")
+	if node.And != nil || node.Or != nil {
+		group, name := node.And, "and"
+		if node.Or != nil {
+			group, name = node.Or, "or"
+			if node.And != nil {
+				return Filter{}, invalid("a filter is and or or, not both")
+			}
+			if !fd.allows(Or) {
+				return Filter{}, opNotAllowed(Or)
+			}
 		}
-		out := Filter{And: make([]Filter, 0, len(node.And))}
-		for _, sub := range node.And {
-			f, err := decodeFilter(sub, props, agent, depth+1)
+		if node.Property != "" || node.Op != "" || len(group) == 0 || len(group) > 20 {
+			return Filter{}, invalid("%s takes 1 to 20 conditions, and nothing beside them", name)
+		}
+		subs := make([]Filter, 0, len(group))
+		for _, sub := range group {
+			f, err := fd.decode(sub, depth+1)
 			if err != nil {
 				return Filter{}, err
 			}
-			out.And = append(out.And, f)
+			subs = append(subs, f)
 		}
-		return out, nil
+		if name == "or" {
+			return Filter{Or: subs}, nil
+		}
+		return Filter{And: subs}, nil
 	}
+	props, agent := fd.props, fd.rules.Agent
 	p, ok := props[node.Property]
 	if !ok {
 		return Filter{}, withAllowed(invalid("filter: %q isn't a property", node.Property), propertyNames(props, agent))
@@ -185,23 +299,32 @@ func decodeFilter(raw json.RawMessage, props map[string]Property, agent bool, de
 	if agent && p.Sensitivity != "" {
 		return Filter{}, Fail(http.StatusBadRequest, ErrFilterNotAllowed.Code, "an agent can't filter on a sensitive property")
 	}
+	if !fd.allows(node.Op) {
+		return Filter{}, opNotAllowed(node.Op)
+	}
 	where := "filter." + node.Property
 	switch node.Op {
-	case Eq:
-	case In:
+	case Eq, Ne:
+	case In, NotIn:
 		var items []json.RawMessage
 		if json.Unmarshal(node.Value, &items) != nil || len(items) == 0 || len(items) > MaxLimit {
-			return Filter{}, invalid("%s: in takes a list of 1 to %d values", where, MaxLimit)
+			return Filter{}, invalid("%s: %s takes a list of 1 to %d values", where, node.Op, MaxLimit)
 		}
 		values := make([]any, len(items))
 		for i, item := range items {
-			v, code := decodeValue(item, Param{Type: p.Type, Values: p.Values, To: p.To})
+			v, code := fd.value(item, p)
 			if code != "" {
 				return Filter{}, filterValueError(where, code, p)
 			}
 			values[i] = v
 		}
-		return Filter{Property: node.Property, Op: In, Value: values}, nil
+		return Filter{Property: node.Property, Op: node.Op, Value: values}, nil
+	case Exists:
+		var b bool
+		if json.Unmarshal(node.Value, &b) != nil {
+			return Filter{}, invalid("%s: exists takes true or false", where)
+		}
+		return Filter{Property: node.Property, Op: Exists, Value: b}, nil
 	case Lt, Gt:
 		if p.Type == Boolean || p.Type == Enum || p.Type == Ref || p.Type == Text {
 			return Filter{}, invalid("%s: %s doesn't compare a %s", where, node.Op, p.Type)
@@ -211,13 +334,51 @@ func decodeFilter(raw json.RawMessage, props map[string]Property, agent bool, de
 			return Filter{}, invalid("%s: contains is for string and text", where)
 		}
 	default:
-		return Filter{}, invalid("%s: op is eq, in, lt, gt or contains", where)
+		return Filter{}, invalid("%s: op is one of %s", where, opNames(fd.rules.Ops))
 	}
-	v, code := decodeValue(node.Value, Param{Type: p.Type, Values: p.Values, To: p.To})
+	v, code := fd.value(node.Value, p)
 	if code != "" {
 		return Filter{}, filterValueError(where, code, p)
 	}
 	return Filter{Property: node.Property, Op: node.Op, Value: v}, nil
+}
+
+// value decodes one filter value, with "$me" on a reference to auth:user
+// standing for the caller.
+func (fd filterDecoder) value(raw json.RawMessage, p Property) (any, string) {
+	if p.Type == Ref && p.To == "auth:user" && fd.rules.User != "" {
+		var s string
+		if json.Unmarshal(raw, &s) == nil && s == Me {
+			return "auth:user:" + fd.rules.User, ""
+		}
+	}
+	return decodeValue(raw, Param{Type: p.Type, Values: p.Values, To: p.To})
+}
+
+func opNotAllowed(op Op) *Error {
+	return Fail(http.StatusBadRequest, ErrFilterNotAllowed.Code, "this type's search doesn't take "+string(op))
+}
+
+// opNames lists the condition operators a type takes, for an error.
+func opNames(extra []Op) string {
+	names := []string{"eq", "in", "lt", "gt", "contains"}
+	for _, op := range ExtraOps {
+		if op != Or && slices.Contains(extra, op) {
+			names = append(names, string(op))
+		}
+	}
+	return strings.Join(names, ", ")
+}
+
+// FilterOps are a type's filter_ops: BaseOps, then those of ExtraOps it takes.
+func FilterOps(extra []Op) []Op {
+	out := slices.Clone(BaseOps)
+	for _, op := range ExtraOps {
+		if slices.Contains(extra, op) {
+			out = append(out, op)
+		}
+	}
+	return out
 }
 
 // filterValueError is a filter value that doesn't fit its property, with what

@@ -1,6 +1,6 @@
 {
   "module": "collab",
-  "version": 5,
+  "version": 6,
   "object_types": {
     "comment": {
       "label": "Comment",
@@ -32,7 +32,19 @@
           "to": "collab:work_item"
         }
       },
-      "links": {}
+      "links": {},
+      "filter_ops": [
+        "eq",
+        "in",
+        "lt",
+        "gt",
+        "contains",
+        "and",
+        "ne",
+        "not_in",
+        "exists",
+        "or"
+      ]
     },
     "offer": {
       "label": "Hand-off",
@@ -99,7 +111,20 @@
           "to": "auth:user"
         }
       },
-      "links": {}
+      "links": {},
+      "filter_ops": [
+        "eq",
+        "in",
+        "lt",
+        "gt",
+        "contains",
+        "and",
+        "ne",
+        "not_in",
+        "exists",
+        "or"
+      ],
+      "count_by": true
     },
     "work_group": {
       "label": "Work group",
@@ -151,6 +176,18 @@
       },
       "text_search": [
         "name"
+      ],
+      "filter_ops": [
+        "eq",
+        "in",
+        "lt",
+        "gt",
+        "contains",
+        "and",
+        "ne",
+        "not_in",
+        "exists",
+        "or"
       ]
     },
     "work_item": {
@@ -210,6 +247,13 @@
           "name_zh": "已逾期",
           "derived": true,
           "description": "true when the item is still to do or doing and its deadline has passed."
+        },
+        "owner_count": {
+          "type": "integer",
+          "name": "Owners",
+          "name_zh": "负责人数",
+          "derived": true,
+          "description": "How many owners the task has: 0 means nobody has taken it on, which is what unassigned means here."
         },
         "pending_offers": {
           "type": "integer",
@@ -330,7 +374,20 @@
         "title",
         "description"
       ],
-      "variant_by": "type"
+      "variant_by": "type",
+      "filter_ops": [
+        "eq",
+        "in",
+        "lt",
+        "gt",
+        "contains",
+        "and",
+        "ne",
+        "not_in",
+        "exists",
+        "or"
+      ],
+      "count_by": true
     }
   },
   "action_types": {

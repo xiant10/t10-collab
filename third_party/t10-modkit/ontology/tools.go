@@ -61,8 +61,13 @@ func (r *Registry[C]) Tools() []Tool[C] {
 	refText := "A reference, " + r.opts.Module + ":<type>:<id>, from an earlier result."
 	tools := []Tool[C]{
 		{
-			Tool: docsmcp.Tool{Name: p + "_describe", Action: read, InputSchema: schema(nil, map[string]any{}),
-				Description: "Describe what this module holds for the user's company: its object types and what each is for, their properties with what each means (sensitive ones marked, and always masked for you), links, and the actions you may propose or take, with this company's own values such as stages and kinds. A property with a variant is only on objects whose variant_by property has that value, and value_info says which variant each value belongs to. An action's when names the state it needs. A type's transitions say how an enum property moves, from which values to which: a parameter with transition picks one of them, and only those in the object's open can be taken now. tool_prefix names the tools that read this module's references. Call it before searching a type or proposing an action for the first time."},
+			Tool: docsmcp.Tool{Name: p + "_describe", Action: read,
+				InputSchema: schema(nil, map[string]any{
+					"types": map[string]any{"type": "array", "minItems": 1, "maxItems": MaxDescribeTypes, "items": map[string]any{"type": "string", "maxLength": 100},
+						"description": "The object types to describe in full. Leave it out to list the module's types."},
+					"language": map[string]any{"type": "string", "enum": []string{"en", "zh"}, "description": "The user's language: labels come in it only."},
+				}),
+				Description: "Describe what this module holds for the user's company. With no types: each object type, what it's for and its action names. With types: those types in full, with this company's own values, fields and steps folded in: what each property means (sensitive ones are always masked for you), value_info (which variant each value belongs to; a property with a variant is only on objects of that variant), links, transitions (how an enum property moves; a parameter with transition picks one, and only those in an object's open can be taken now), filter_ops and count_by (how a search on it can filter and count), and the actions on them you may propose or take, with when (the state each needs) and agent_applies. language gives labels in the user's language. tool_prefix names the tools that read this module's references. Call it before searching a type or proposing an action for the first time."},
 			Run: r.toolDescribe,
 		},
 		{
@@ -108,7 +113,7 @@ func (r *Registry[C]) Tools() []Tool[C] {
 		},
 		{
 			Tool: docsmcp.Tool{Name: p + "_activity", Action: read, InputSchema: schema(nil, map[string]any{}),
-				Description: "What you and other agents left for the user here: drafts still waiting for them to confirm, and what agents did for them in the last 7 days, with an undo_id while it can still be undone. Check it before drafting something again, or when the user asks what's waiting or what was done."},
+				Description: "What you and other agents left for the user here: drafts still waiting for them to confirm; closed, the drafts that ended in the last 7 days, each with its status (confirmed, dismissed by the user, withdrawn by an agent, or expired unanswered); and what agents did for them in the last 7 days, with an undo_id while it can still be undone. Check it before drafting something again, and don't draft again what the user dismissed unless they ask; check it too when the user asks what's waiting or what was done."},
 			Run: r.toolActivity,
 		},
 		{
@@ -216,8 +221,22 @@ func required(fields map[string]string) error {
 func asAgent(ctx context.Context) context.Context { return context.WithValue(ctx, agentKey{}, true) }
 
 func (r *Registry[C]) toolDescribe(ctx context.Context, c C, _ string, args json.RawMessage) map[string]any {
-	if err := decodeArgs(args, &struct{}{}); err != nil {
+	var a struct {
+		Types    *[]string `json:"types"`
+		Language string    `json:"language"`
+	}
+	if err := decodeArgs(args, &a); err != nil {
 		return r.toolFailure(err)
+	}
+	if a.Types != nil && (len(*a.Types) == 0 || len(*a.Types) > MaxDescribeTypes) {
+		return r.toolFailure(Fail(http.StatusBadRequest, "invalid_arguments", "types lists 1 to 20 object types"))
+	}
+	if a.Language != "" && a.Language != "en" && a.Language != "zh" {
+		return r.toolFailure(Fail(http.StatusBadRequest, "invalid_arguments", "language is en or zh"))
+	}
+	var types []string
+	if a.Types != nil {
+		types = *a.Types
 	}
 	d, err := r.Describe(asAgent(ctx), c)
 	if err != nil {
@@ -244,9 +263,11 @@ func (r *Registry[C]) toolDescribe(ctx context.Context, c C, _ string, args json
 		t.Transitions = forAgents(t.Transitions)
 		d.Tenant.ObjectTypes[name] = t
 	}
-	d.Restricted = []string{}
-	d.ToolPrefix = r.opts.Prefix
-	return r.toolResult(d)
+	out, e := agentDescription(d, r.opts.Prefix, types, a.Language)
+	if e != nil {
+		return r.toolFailure(e)
+	}
+	return r.toolResult(out)
 }
 
 // forAgents leaves out the transitions closed to agents.
@@ -361,6 +382,10 @@ type activityItem struct {
 	ExpiresAt     *time.Time      `json:"expires_at,omitempty"`
 	UndoID        string          `json:"undo_id,omitempty"`
 	UndoExpiresAt *time.Time      `json:"undo_expires_at,omitempty"`
+	// Status and ClosedAt are a closed draft's: confirmed, dismissed,
+	// withdrawn or expired, and when.
+	Status   string     `json:"status,omitempty"`
+	ClosedAt *time.Time `json:"closed_at,omitempty"`
 }
 
 func (r *Registry[C]) toolActivity(ctx context.Context, c C, _ string, args json.RawMessage) map[string]any {
@@ -372,12 +397,19 @@ func (r *Registry[C]) toolActivity(ctx context.Context, c C, _ string, args json
 	if err != nil {
 		return r.toolFailure(err)
 	}
+	closed, err := r.ClosedProposals(ctx, c)
+	if err != nil {
+		return r.toolFailure(err)
+	}
 	done, err := r.Done(ctx, c)
 	if err != nil {
 		return r.toolFailure(err)
 	}
 	var refs []string
 	for _, p := range drafts {
+		refs = append(refs, p.Object)
+	}
+	for _, p := range closed {
 		refs = append(refs, p.Object)
 	}
 	for _, d := range done {
@@ -396,8 +428,17 @@ func (r *Registry[C]) toolActivity(ctx context.Context, c C, _ string, args json
 	titles := r.titlesOf(ctx, c, d, own, nil)
 	out := struct {
 		Drafts []activityItem `json:"drafts"`
+		Closed []activityItem `json:"closed"`
 		Done   []activityItem `json:"done"`
-	}{Drafts: []activityItem{}, Done: []activityItem{}}
+	}{Drafts: []activityItem{}, Closed: []activityItem{}, Done: []activityItem{}}
+	for _, p := range closed {
+		at := p.ExpiresAt
+		if p.DecidedAt != nil {
+			at = *p.DecidedAt
+		}
+		out.Closed = append(out.Closed, activityItem{ID: p.ID, Action: p.Action, Object: p.Object, Title: titles[p.Object], Agent: p.Agent,
+			Params: p.Params, CreatedAt: p.CreatedAt, Status: p.State, ClosedAt: &at})
+	}
 	for _, p := range drafts {
 		expires := p.ExpiresAt
 		out.Drafts = append(out.Drafts, activityItem{ID: p.ID, Action: p.Action, Object: p.Object, Title: titles[p.Object], Agent: p.Agent,
@@ -423,10 +464,10 @@ func (r *Registry[C]) toolWithdraw(ctx context.Context, c C, agent string, args 
 	}
 	ctx = asAgent(ctx)
 	if a.ProposalID != "" {
-		if err := r.Dismiss(ctx, c, a.ProposalID); err != nil {
+		if err := r.Withdraw(ctx, c, a.ProposalID); err != nil {
 			return r.toolFailure(err)
 		}
-		return r.toolResult(map[string]any{"proposal": a.ProposalID, "status": "dismissed"})
+		return r.toolResult(map[string]any{"proposal": a.ProposalID, "status": "withdrawn"})
 	}
 	// Undoing changes data, as acting does, so it needs <prefix>:act.
 	if !agentAllows(ctx, r.opts.Prefix+":act") {

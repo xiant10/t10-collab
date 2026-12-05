@@ -373,9 +373,9 @@ func TestAgentAnswersCarryOpenNeedsAndWhen(t *testing.T) {
 	if !strings.Contains(mustJSON(page["objects"]), `"open":{"to":["商机"]}`) {
 		t.Fatalf("search: %v", page["objects"])
 	}
-	d := toolData(t, first(w.tool("sales_describe", w.rep, map[string]any{})))
-	if get(d, "action_types", "stakeholder.brief", "when", "property") != "type" {
-		t.Fatalf("describe: %v", get(d, "action_types", "stakeholder.brief"))
+	d := toolData(t, first(w.tool("sales_describe", w.rep, map[string]any{"types": []string{"stakeholder"}})))
+	if get(d, "actions", "stakeholder.brief", "when", "property") != "type" {
+		t.Fatalf("describe: %v", get(d, "actions", "stakeholder.brief"))
 	}
 	for _, tool := range w.m.Registry.Tools() {
 		if tool.Name == "sales_get" && !strings.Contains(tool.Description, "open") || tool.Name == "sales_propose" && !strings.Contains(tool.Description, "allowed") {

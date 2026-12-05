@@ -65,7 +65,15 @@
                 "to": "sales:deal",
                 "many": true
               }
-            }
+            },
+            "filter_ops": [
+              "eq",
+              "in",
+              "lt",
+              "gt",
+              "contains",
+              "and"
+            ]
           },
           "deal": {
             "label": "Deal",
@@ -133,7 +141,20 @@
             },
             "text_search": [
               "name"
-            ]
+            ],
+            "filter_ops": [
+              "eq",
+              "in",
+              "lt",
+              "gt",
+              "contains",
+              "and",
+              "ne",
+              "not_in",
+              "exists",
+              "or"
+            ],
+            "count_by": true
           },
           "item": {
             "label": "Meeting or to-do",
@@ -150,7 +171,15 @@
                 "type": "string"
               }
             },
-            "links": {}
+            "links": {},
+            "filter_ops": [
+              "eq",
+              "in",
+              "lt",
+              "gt",
+              "contains",
+              "and"
+            ]
           },
           "record": {
             "label": "Record",
@@ -181,7 +210,15 @@
                 "to": "sales:record"
               }
             },
-            "links": {}
+            "links": {},
+            "filter_ops": [
+              "eq",
+              "in",
+              "lt",
+              "gt",
+              "contains",
+              "and"
+            ]
           },
           "stakeholder": {
             "label": "Stakeholder",
@@ -215,7 +252,15 @@
               }
             },
             "links": {},
-            "variant_by": "type"
+            "variant_by": "type",
+            "filter_ops": [
+              "eq",
+              "in",
+              "lt",
+              "gt",
+              "contains",
+              "and"
+            ]
           },
           "ticket": {
             "label": "Ticket",
@@ -232,7 +277,15 @@
                 "description": "The collab work item this ticket mirrors."
               }
             },
-            "links": {}
+            "links": {},
+            "filter_ops": [
+              "eq",
+              "in",
+              "lt",
+              "gt",
+              "contains",
+              "and"
+            ]
           }
         },
         "action_types": {
@@ -528,7 +581,15 @@
                 "to": "sales:deal",
                 "many": true
               }
-            }
+            },
+            "filter_ops": [
+              "eq",
+              "in",
+              "lt",
+              "gt",
+              "contains",
+              "and"
+            ]
           },
           "deal": {
             "label": "Deal",
@@ -596,7 +657,20 @@
             },
             "text_search": [
               "name"
-            ]
+            ],
+            "filter_ops": [
+              "eq",
+              "in",
+              "lt",
+              "gt",
+              "contains",
+              "and",
+              "ne",
+              "not_in",
+              "exists",
+              "or"
+            ],
+            "count_by": true
           },
           "item": {
             "label": "Meeting or to-do",
@@ -613,7 +687,15 @@
                 "type": "string"
               }
             },
-            "links": {}
+            "links": {},
+            "filter_ops": [
+              "eq",
+              "in",
+              "lt",
+              "gt",
+              "contains",
+              "and"
+            ]
           },
           "record": {
             "label": "Record",
@@ -644,7 +726,15 @@
                 "to": "sales:record"
               }
             },
-            "links": {}
+            "links": {},
+            "filter_ops": [
+              "eq",
+              "in",
+              "lt",
+              "gt",
+              "contains",
+              "and"
+            ]
           },
           "stakeholder": {
             "label": "Stakeholder",
@@ -678,7 +768,15 @@
               }
             },
             "links": {},
-            "variant_by": "type"
+            "variant_by": "type",
+            "filter_ops": [
+              "eq",
+              "in",
+              "lt",
+              "gt",
+              "contains",
+              "and"
+            ]
           },
           "ticket": {
             "label": "Ticket",
@@ -695,7 +793,15 @@
                 "description": "The collab work item this ticket mirrors."
               }
             },
-            "links": {}
+            "links": {},
+            "filter_ops": [
+              "eq",
+              "in",
+              "lt",
+              "gt",
+              "contains",
+              "and"
+            ]
           }
         },
         "action_types": {
@@ -894,7 +1000,15 @@
                 "to": "sales:deal",
                 "many": true
               }
-            }
+            },
+            "filter_ops": [
+              "eq",
+              "in",
+              "lt",
+              "gt",
+              "contains",
+              "and"
+            ]
           },
           "deal": {
             "label": "Deal",
@@ -962,7 +1076,20 @@
             },
             "text_search": [
               "name"
-            ]
+            ],
+            "filter_ops": [
+              "eq",
+              "in",
+              "lt",
+              "gt",
+              "contains",
+              "and",
+              "ne",
+              "not_in",
+              "exists",
+              "or"
+            ],
+            "count_by": true
           },
           "item": {
             "label": "Meeting or to-do",
@@ -979,7 +1106,15 @@
                 "type": "string"
               }
             },
-            "links": {}
+            "links": {},
+            "filter_ops": [
+              "eq",
+              "in",
+              "lt",
+              "gt",
+              "contains",
+              "and"
+            ]
           },
           "record": {
             "label": "Record",
@@ -1010,7 +1145,15 @@
                 "to": "sales:record"
               }
             },
-            "links": {}
+            "links": {},
+            "filter_ops": [
+              "eq",
+              "in",
+              "lt",
+              "gt",
+              "contains",
+              "and"
+            ]
           },
           "stakeholder": {
             "label": "Stakeholder",
@@ -1044,7 +1187,15 @@
               }
             },
             "links": {},
-            "variant_by": "type"
+            "variant_by": "type",
+            "filter_ops": [
+              "eq",
+              "in",
+              "lt",
+              "gt",
+              "contains",
+              "and"
+            ]
           },
           "ticket": {
             "label": "Ticket",
@@ -1061,7 +1212,15 @@
                 "description": "The collab work item this ticket mirrors."
               }
             },
-            "links": {}
+            "links": {},
+            "filter_ops": [
+              "eq",
+              "in",
+              "lt",
+              "gt",
+              "contains",
+              "and"
+            ]
           }
         },
         "action_types": {
@@ -1312,7 +1471,15 @@
                 "to": "sales:deal",
                 "many": true
               }
-            }
+            },
+            "filter_ops": [
+              "eq",
+              "in",
+              "lt",
+              "gt",
+              "contains",
+              "and"
+            ]
           },
           "deal": {
             "label": "Deal",
@@ -1380,7 +1547,20 @@
             },
             "text_search": [
               "name"
-            ]
+            ],
+            "filter_ops": [
+              "eq",
+              "in",
+              "lt",
+              "gt",
+              "contains",
+              "and",
+              "ne",
+              "not_in",
+              "exists",
+              "or"
+            ],
+            "count_by": true
           },
           "item": {
             "label": "Meeting or to-do",
@@ -1397,7 +1577,15 @@
                 "type": "string"
               }
             },
-            "links": {}
+            "links": {},
+            "filter_ops": [
+              "eq",
+              "in",
+              "lt",
+              "gt",
+              "contains",
+              "and"
+            ]
           },
           "record": {
             "label": "Record",
@@ -1428,7 +1616,15 @@
                 "to": "sales:record"
               }
             },
-            "links": {}
+            "links": {},
+            "filter_ops": [
+              "eq",
+              "in",
+              "lt",
+              "gt",
+              "contains",
+              "and"
+            ]
           },
           "stakeholder": {
             "label": "Stakeholder",
@@ -1462,7 +1658,15 @@
               }
             },
             "links": {},
-            "variant_by": "type"
+            "variant_by": "type",
+            "filter_ops": [
+              "eq",
+              "in",
+              "lt",
+              "gt",
+              "contains",
+              "and"
+            ]
           },
           "ticket": {
             "label": "Ticket",
@@ -1479,7 +1683,15 @@
                 "description": "The collab work item this ticket mirrors."
               }
             },
-            "links": {}
+            "links": {},
+            "filter_ops": [
+              "eq",
+              "in",
+              "lt",
+              "gt",
+              "contains",
+              "and"
+            ]
           }
         },
         "action_types": {
@@ -1951,7 +2163,7 @@
           ]
         },
         "undo": {
-          "id": "undo_fb03d918a8bb0b39feffbe0af55c1103",
+          "id": "undo_62820cb3d722911846e4566ed67c5450",
           "expires_at": "2026-11-27T08:00:00Z"
         }
       }
@@ -2012,7 +2224,7 @@
     {
       "module": "sales",
       "method": "POST",
-      "path": "/v1/undo/undo_fb03d918a8bb0b39feffbe0af55c1103",
+      "path": "/v1/undo/undo_62820cb3d722911846e4566ed67c5450",
       "body": "{}",
       "status": 200,
       "response": {
@@ -2065,7 +2277,7 @@
       "response": {
         "proposals": [
           {
-            "id": "proposal_1b95c9e37593a70fad8cc71af5dabff7",
+            "id": "proposal_bee60704532310107f2b7e6e74326c13",
             "action": "ticket.send",
             "object": "sales:deal:deal_0002",
             "revision": 3,
@@ -2077,7 +2289,7 @@
             "expires_at": "2026-12-03T08:01:00Z"
           },
           {
-            "id": "proposal_42914e769f8e2020257aee65b762d06e",
+            "id": "proposal_99e01f63386dc99be1a5dc1ea16266ea",
             "action": "ticket.send",
             "object": "sales:deal:deal_0002",
             "revision": 3,
@@ -2094,7 +2306,7 @@
     {
       "module": "sales",
       "method": "POST",
-      "path": "/v1/proposals/proposal_42914e769f8e2020257aee65b762d06e/confirm",
+      "path": "/v1/proposals/proposal_99e01f63386dc99be1a5dc1ea16266ea/confirm",
       "body": "{\"params\":{\"title\":\"Quote, revised\"}}",
       "status": 200,
       "response": {
@@ -2142,11 +2354,11 @@
     {
       "module": "sales",
       "method": "POST",
-      "path": "/v1/proposals/proposal_1b95c9e37593a70fad8cc71af5dabff7/dismiss",
+      "path": "/v1/proposals/proposal_bee60704532310107f2b7e6e74326c13/dismiss",
       "body": "{}",
       "status": 200,
       "response": {
-        "id": "proposal_1b95c9e37593a70fad8cc71af5dabff7",
+        "id": "proposal_bee60704532310107f2b7e6e74326c13",
         "status": "dismissed"
       }
     }
@@ -2305,6 +2517,14 @@
         "object_types": {
           "account": {
             "description": "An organisation a rep sells to. Private to its rep.",
+            "filter_ops": [
+              "eq",
+              "in",
+              "lt",
+              "gt",
+              "contains",
+              "and"
+            ],
             "implements": [],
             "label": "Account",
             "label_zh": "客户单位",
@@ -2324,7 +2544,20 @@
             "title": "name"
           },
           "deal": {
+            "count_by": true,
             "description": "One opportunity at an account, scored from its ledger.",
+            "filter_ops": [
+              "eq",
+              "in",
+              "lt",
+              "gt",
+              "contains",
+              "and",
+              "ne",
+              "not_in",
+              "exists",
+              "or"
+            ],
             "implements": [],
             "label": "Deal",
             "label_zh": "商机项目",
@@ -2392,6 +2625,14 @@
             "title": "name"
           },
           "item": {
+            "filter_ops": [
+              "eq",
+              "in",
+              "lt",
+              "gt",
+              "contains",
+              "and"
+            ],
             "implements": [
               "t10:HasDeadline"
             ],
@@ -2410,6 +2651,14 @@
           },
           "record": {
             "description": "One fact in the ledger. Never edited; an undo writes a compensating record.",
+            "filter_ops": [
+              "eq",
+              "in",
+              "lt",
+              "gt",
+              "contains",
+              "and"
+            ],
             "implements": [],
             "label": "Record",
             "label_zh": "行动记录",
@@ -2441,6 +2690,14 @@
           },
           "stakeholder": {
             "description": "A person at an account who matters to a deal.",
+            "filter_ops": [
+              "eq",
+              "in",
+              "lt",
+              "gt",
+              "contains",
+              "and"
+            ],
             "implements": [
               "t10:Person"
             ],
@@ -2474,6 +2731,14 @@
             "variant_by": "type"
           },
           "ticket": {
+            "filter_ops": [
+              "eq",
+              "in",
+              "lt",
+              "gt",
+              "contains",
+              "and"
+            ],
             "implements": [],
             "label": "Ticket",
             "label_zh": "工单",
@@ -2725,6 +2990,14 @@
         "object_types": {
           "account": {
             "description": "An organisation a rep sells to. Private to its rep.",
+            "filter_ops": [
+              "eq",
+              "in",
+              "lt",
+              "gt",
+              "contains",
+              "and"
+            ],
             "implements": [],
             "label": "Account",
             "label_zh": "客户单位",
@@ -2744,7 +3017,20 @@
             "title": "name"
           },
           "deal": {
+            "count_by": true,
             "description": "One opportunity at an account, scored from its ledger.",
+            "filter_ops": [
+              "eq",
+              "in",
+              "lt",
+              "gt",
+              "contains",
+              "and",
+              "ne",
+              "not_in",
+              "exists",
+              "or"
+            ],
             "implements": [],
             "label": "Deal",
             "label_zh": "商机项目",
@@ -2812,6 +3098,14 @@
             "title": "name"
           },
           "item": {
+            "filter_ops": [
+              "eq",
+              "in",
+              "lt",
+              "gt",
+              "contains",
+              "and"
+            ],
             "implements": [
               "t10:HasDeadline"
             ],
@@ -2830,6 +3124,14 @@
           },
           "record": {
             "description": "One fact in the ledger. Never edited; an undo writes a compensating record.",
+            "filter_ops": [
+              "eq",
+              "in",
+              "lt",
+              "gt",
+              "contains",
+              "and"
+            ],
             "implements": [],
             "label": "Record",
             "label_zh": "行动记录",
@@ -2861,6 +3163,14 @@
           },
           "stakeholder": {
             "description": "A person at an account who matters to a deal.",
+            "filter_ops": [
+              "eq",
+              "in",
+              "lt",
+              "gt",
+              "contains",
+              "and"
+            ],
             "implements": [
               "t10:Person"
             ],
@@ -2894,6 +3204,14 @@
             "variant_by": "type"
           },
           "ticket": {
+            "filter_ops": [
+              "eq",
+              "in",
+              "lt",
+              "gt",
+              "contains",
+              "and"
+            ],
             "implements": [],
             "label": "Ticket",
             "label_zh": "工单",
@@ -3326,7 +3644,7 @@
         },
         "undo": {
           "expires_at": "2026-11-27T08:00:00Z",
-          "id": "undo_fb03d918a8bb0b39feffbe0af55c1103"
+          "id": "undo_62820cb3d722911846e4566ed67c5450"
         }
       }
     },
@@ -3391,7 +3709,7 @@
       "op": "undo",
       "token": "person",
       "args": {
-        "id": "undo_fb03d918a8bb0b39feffbe0af55c1103",
+        "id": "undo_62820cb3d722911846e4566ed67c5450",
         "module": "sales"
       },
       "result": {
@@ -3450,7 +3768,7 @@
             "agent": "agent:fixture",
             "created_at": "2026-11-26T08:01:00Z",
             "expires_at": "2026-12-03T08:01:00Z",
-            "id": "proposal_1b95c9e37593a70fad8cc71af5dabff7",
+            "id": "proposal_bee60704532310107f2b7e6e74326c13",
             "object": "sales:deal:deal_0002",
             "params": {
               "title": "Visit"
@@ -3462,7 +3780,7 @@
             "agent": "agent:fixture",
             "created_at": "2026-11-26T08:00:00Z",
             "expires_at": "2026-12-03T08:00:00Z",
-            "id": "proposal_42914e769f8e2020257aee65b762d06e",
+            "id": "proposal_99e01f63386dc99be1a5dc1ea16266ea",
             "object": "sales:deal:deal_0002",
             "params": {
               "title": "Quote"
@@ -3482,7 +3800,7 @@
             "title": "Quote, revised"
           }
         },
-        "id": "proposal_42914e769f8e2020257aee65b762d06e",
+        "id": "proposal_99e01f63386dc99be1a5dc1ea16266ea",
         "module": "sales"
       },
       "result": {
@@ -3532,7 +3850,7 @@
       "op": "dismiss",
       "token": "person",
       "args": {
-        "id": "proposal_1b95c9e37593a70fad8cc71af5dabff7",
+        "id": "proposal_bee60704532310107f2b7e6e74326c13",
         "module": "sales"
       },
       "result": {}

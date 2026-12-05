@@ -69,19 +69,19 @@ func TestAllowedListsValuesAndParamsCappedAt50(t *testing.T) {
 
 func TestFilterErrorsSayWhatWouldFit(t *testing.T) {
 	props := map[string]Property{"stage": {Type: Enum, Values: []string{"a", "b"}}, "at": {Type: Timestamp}, "phone": {Type: String, Sensitivity: Contact}}
-	_, e := DecodeSearch([]byte(`{"filter":{"property":"phase","op":"eq","value":"a"}}`), props, Sort{}, true, nil)
+	_, e := DecodeSearch([]byte(`{"filter":{"property":"phase","op":"eq","value":"a"}}`), props, SearchRules{Agent: true})
 	if e == nil || e.Code != "invalid_request" || strings.Join(e.Allowed, ",") != "at,stage" {
 		t.Fatalf("unknown property for an agent: %+v", e)
 	}
-	_, e = DecodeSearch([]byte(`{"sort":{"property":"phase"}}`), props, Sort{}, false, nil)
+	_, e = DecodeSearch([]byte(`{"sort":{"property":"phase"}}`), props, SearchRules{Agent: false})
 	if e == nil || strings.Join(e.Allowed, ",") != "at,phone,stage" {
 		t.Fatalf("unknown sort for a person: %+v", e)
 	}
-	_, e = DecodeSearch([]byte(`{"filter":{"property":"stage","op":"in","value":["c"]}}`), props, Sort{}, false, nil)
+	_, e = DecodeSearch([]byte(`{"filter":{"property":"stage","op":"in","value":["c"]}}`), props, SearchRules{Agent: false})
 	if e == nil || len(e.Errors) != 1 || e.Errors[0].Code != "not_allowed" || strings.Join(e.Errors[0].Allowed, ",") != "a,b" {
 		t.Fatalf("a value outside an enum: %+v", e)
 	}
-	_, e = DecodeSearch([]byte(`{"filter":{"property":"at","op":"lt","value":"yesterday"}}`), props, Sort{}, false, nil)
+	_, e = DecodeSearch([]byte(`{"filter":{"property":"at","op":"lt","value":"yesterday"}}`), props, SearchRules{Agent: false})
 	if e == nil || len(e.Errors) != 1 || !strings.Contains(e.Errors[0].Expected, "RFC 3339") {
 		t.Fatalf("a bad timestamp: %+v", e)
 	}

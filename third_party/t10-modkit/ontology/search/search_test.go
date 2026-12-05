@@ -196,6 +196,16 @@ func queries() []ontology.Query {
 		{Property: "title", Op: ontology.Eq, Value: "Beta"},
 		{Property: "opt", Op: ontology.In, Value: []any{"a", "c"}},
 		{And: []ontology.Filter{{Property: "flag", Op: ontology.Eq, Value: false}, {Property: "title", Op: ontology.Contains, Value: "a"}}},
+		{Property: "opt", Op: ontology.Ne, Value: "a"},
+		{Property: "opt", Op: ontology.NotIn, Value: []any{"a", "c"}},
+		{Property: "n", Op: ontology.NotIn, Value: []any{int64(2), int64(3)}},
+		{Property: "opt", Op: ontology.Exists, Value: true},
+		{Property: "opt", Op: ontology.Exists, Value: false},
+		{Or: []ontology.Filter{{Property: "title", Op: ontology.Eq, Value: "Beta"}, {Property: "n", Op: ontology.Gt, Value: int64(3)}}},
+		{And: []ontology.Filter{
+			{Or: []ontology.Filter{{Property: "opt", Op: ontology.Eq, Value: "a"}, {Property: "opt", Op: ontology.Exists, Value: false}}},
+			{Property: "at", Op: ontology.Lt, Value: base.Add(90 * time.Minute)},
+		}},
 	}
 	for _, f := range filters {
 		for _, p := range []string{"", "title", "n", "flag", "at", "opt"} {
@@ -273,5 +283,55 @@ func TestSQLAndMemoryAgree(t *testing.T) {
 	injected := db(ontology.Query{Filter: &ontology.Filter{Property: "title", Op: ontology.Eq, Value: "x' OR '1'='1"}, Limit: 10})
 	if len(injected) != 0 {
 		t.Errorf("an injected value found %v", ids(injected))
+	}
+	// Under ne, the same text is only a value: every record differs from it.
+	notInjected := db(ontology.Query{Filter: &ontology.Filter{Property: "title", Op: ontology.Ne, Value: "x' OR '1'='1"}, Limit: 100})
+	if len(notInjected) != len(records) {
+		t.Errorf("ne with an injected value found %v", ids(notInjected))
+	}
+	// Counting by value agrees, missing values apart.
+	count := func(f ontology.Filter) (int, int) {
+		a := search.Args{First: 1}
+		where, err := search.Where(&f, cols, &a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var n int
+		if err := pool.QueryRow(ctx, "SELECT count(*) FROM "+table+" WHERE "+where, a.Values...).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n, search.Count(records, facts, ontology.Query{Filter: &f}, 1000)
+	}
+	for _, f := range []ontology.Filter{
+		{Property: "opt", Op: ontology.Eq, Value: "a"}, {Property: "opt", Op: ontology.Eq, Value: "b"},
+		{Property: "opt", Op: ontology.Eq, Value: "c"}, {Property: "opt", Op: ontology.Exists, Value: false},
+	} {
+		if inSQL, inMemory := count(f); inSQL != inMemory {
+			t.Errorf("count %v: SQL %d, memory %d", f, inSQL, inMemory)
+		}
+	}
+	if _, none := count(ontology.Filter{Property: "opt", Op: ontology.Exists, Value: false}); none != 3 {
+		t.Errorf("records with no opt: %d", none)
+	}
+}
+
+func TestMissingValuesAndNewOperatorsInMemory(t *testing.T) {
+	q := func(f ontology.Filter) []string {
+		return ids(memory(ontology.Query{Filter: &f, Limit: 100}))
+	}
+	if got := q(ontology.Filter{Property: "opt", Op: ontology.NotIn, Value: []any{"a", "c"}}); fmt.Sprint(got) != "[r01 r02 r04 r05 r07]" {
+		t.Errorf("not_in keeps missing values: %v", got)
+	}
+	if got := q(ontology.Filter{Property: "opt", Op: ontology.Exists, Value: false}); fmt.Sprint(got) != "[r02 r04 r07]" {
+		t.Errorf("exists false: %v", got)
+	}
+	if got := q(ontology.Filter{Or: []ontology.Filter{{Property: "title", Op: ontology.Eq, Value: "ab"}, {Property: "n", Op: ontology.Eq, Value: int64(0)}}}); fmt.Sprint(got) != "[r07 r09]" {
+		t.Errorf("or: %v", got)
+	}
+	if n := search.Count(records, facts, ontology.Query{}, 4); n != 4 {
+		t.Errorf("count stops at its limit: %d", n)
+	}
+	if !slices.Equal(search.All, []ontology.Op{ontology.Ne, ontology.NotIn, ontology.Exists, ontology.Or}) {
+		t.Errorf("All %v", search.All)
 	}
 }

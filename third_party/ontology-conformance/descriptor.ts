@@ -123,6 +123,11 @@ export function checkDescriptor(d: unknown): string[] {
 				err(`${name}.text_search: ${prop} isn't one of its string or text properties without a sensitivity`);
 			}
 		}
+		const ops = (t.filter_ops as string[] | undefined) ?? [];
+		for (const base of ["eq", "in", "lt", "gt", "contains", "and"]) {
+			if (!ops.includes(base)) err(`${name}.filter_ops: leaves out ${base}, which every search takes`);
+		}
+		if (t.count_by === true && !ops.includes("exists")) err(`${name}.count_by: counting values needs exists in filter_ops, which counts those with none`);
 		if (t.variant_by !== undefined && obj(props[String(t.variant_by)]).type !== "enum") {
 			err(`${name}.variant_by: ${t.variant_by} isn't one of its enum properties`);
 		}

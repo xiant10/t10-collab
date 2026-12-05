@@ -22,11 +22,15 @@ type Proposal struct {
 	Object string
 	// Revision is the object's revision when the draft was made, so a confirm
 	// after it changed is refused; 0 for a create, or a draft kept from before.
-	Revision  int64
-	Params    json.RawMessage
-	State     string // open, confirmed or dismissed
+	Revision int64
+	Params   json.RawMessage
+	// State is open, confirmed, dismissed (by the person) or withdrawn (by an
+	// agent, through <prefix>_withdraw).
+	State     string
 	CreatedAt time.Time
 	ExpiresAt time.Time
+	// DecidedAt is when it left open, for a closed draft.
+	DecidedAt *time.Time
 }
 
 // ProposalStore keeps drafts in the module's database. ontology/proposals has
@@ -40,9 +44,14 @@ type ProposalStore interface {
 	// GetProposal is one of the person's drafts in any state, or ErrNotFound,
 	// also for someone else's.
 	GetProposal(ctx context.Context, tenant, user, id string) (Proposal, error)
-	// DecideProposal moves a draft from one state to another, or answers
+	// DecideProposal moves a draft from one state to another at a time, kept
+	// as DecidedAt (none when it moves back to open), or answers
 	// ErrProposalClosed when it isn't in from.
-	DecideProposal(ctx context.Context, tenant, user, id, from, to string) error
+	DecideProposal(ctx context.Context, tenant, user, id, from, to string, at time.Time) error
+	// ClosedProposals are one person's drafts closed since a time, newest
+	// first: those decided since, and open ones whose expiry fell between since
+	// and now.
+	ClosedProposals(ctx context.Context, tenant, user string, since, now time.Time) ([]Proposal, error)
 }
 
 // UndoEntry is an applied action that its person can undo.

@@ -74,6 +74,8 @@ func (o *Ontology) declareItems() {
 			"working": {Type: onto.Integer, Name: "Agents working on it", NameZh: "处理中的智能体", Derived: true,
 				Description: "How many agent teammates were told about the item in the last 15 minutes and haven't acted yet."},
 			"comment_count": {Type: onto.Integer, Name: "Comments", NameZh: "评论数", Derived: true},
+			"owner_count": {Type: onto.Integer, Name: "Owners", NameZh: "负责人数", Derived: true,
+				Description: "How many owners the task has: 0 means nobody has taken it on, which is what unassigned means here."},
 			"overdue": {Type: onto.Boolean, Name: "Overdue", NameZh: "已逾期", Derived: true,
 				Description: "true when the item is still to do or doing and its deadline has passed."},
 			"due_soon": {Type: onto.Boolean, Name: "Due in a day", NameZh: "一天内到期", Derived: true,
@@ -90,6 +92,7 @@ func (o *Ontology) declareItems() {
 		DefaultSort: onto.Sort{Property: "created_at", Desc: true},
 		TextSearch:  []string{"title", "description"},
 		VariantBy:   "type",
+		Ops:         search.All,
 		Search: func(ctx context.Context, c policy.Caller, q onto.Query) ([]item, error) {
 			cols, err := o.itemColumns(ctx, c)
 			if err != nil {
@@ -130,7 +133,7 @@ func (o *Ontology) declareItems() {
 				"title": r.Title, "description": r.Description, "status": r.Status, "priority": r.Priority,
 				"deadline": nil, "type": r.Type, "state": nil, "work_group": nil, "subject": nil, "creator": "auth:user:" + r.CreatorID,
 				"relation": r.relation(), "pending_offers": int64(r.PendingOffers), "working": int64(r.Working),
-				"comment_count": int64(r.Comments), "created_at": r.CreatedAt, "updated_at": r.UpdatedAt,
+				"comment_count": int64(r.Comments), "owner_count": int64(len(r.Owners)), "created_at": r.CreatedAt, "updated_at": r.UpdatedAt,
 			}
 			now := time.Now()
 			open := r.Status == workitems.StatusTodo || r.Status == workitems.StatusDoing
@@ -189,19 +192,20 @@ func (o *Ontology) items(ctx context.Context, c policy.Caller, q workitems.Query
 func (o *Ontology) itemColumns(ctx context.Context, c policy.Caller) (search.Columns, error) {
 	cols := search.Columns{
 		"title":          {Expr: "i.title"},
-		"description":    {Expr: "i.description", Unsorted: true},
+		"description":    {Expr: "NULLIF(i.description, '')", Unsorted: true},
 		"status":         {Expr: "i.status"},
 		"priority":       {Expr: "i.priority"},
 		"deadline":       {Expr: "i.due_at", Sort: "COALESCE(i.due_at, 'infinity')", Null: "'infinity'::timestamptz"},
 		"type":           {Expr: "i.type"},
 		"state":          {Expr: "i.state", Sort: "COALESCE(i.state, '')", Null: "''"},
 		"work_group":     {Expr: "('collab:work_group:' || i.work_group_id)", Sort: "COALESCE(i.work_group_id, '')", Null: "''", Unsorted: true},
-		"subject":        {Expr: "i.subject_ref", Sort: "COALESCE(i.subject_ref, '')", Null: "''"},
-		"about":          {Expr: "i.subject_ref", Unsorted: true},
+		"subject":        {Expr: "NULLIF(i.subject_ref, '')", Sort: "COALESCE(i.subject_ref, '')", Null: "''"},
+		"about":          {Expr: "NULLIF(i.subject_ref, '')", Unsorted: true},
 		"creator":        {Expr: "('auth:user:' || i.creator_id)", Unsorted: true},
 		"relation":       {Expr: "relation"},
 		"pending_offers": {Expr: "pending_offers"},
 		"comment_count":  {Expr: "comment_count"},
+		"owner_count":    {Expr: "(SELECT count(*) FROM collab.work_item_owners ow WHERE ow.tenant_id = i.tenant_id AND ow.item_id = i.id)"},
 		"overdue":        {Expr: "(i.status IN ('todo', 'doing') AND i.due_at IS NOT NULL AND i.due_at < now())", Unsorted: true},
 		"due_soon":       {Expr: "(i.status IN ('todo', 'doing') AND i.due_at >= now() AND i.due_at < now() + interval '24 hours')", Unsorted: true},
 		"created_at":     {Expr: "i.created_at"},
@@ -339,6 +343,7 @@ func (o *Ontology) declareLists() {
 		},
 		DefaultSort: onto.Sort{Property: "name"},
 		TextSearch:  []string{"name"},
+		Ops:         search.All,
 		Search: func(ctx context.Context, c policy.Caller, q onto.Query) ([]list, error) {
 			a := &search.Args{First: 4}
 			sql, err := search.Compile(q, cols, "i.id", a)
@@ -431,6 +436,7 @@ func (o *Ontology) declareComments() {
 			"created_at": {Type: onto.Timestamp, Name: "Written", NameZh: "时间"},
 		},
 		DefaultSort: onto.Sort{Property: "created_at", Desc: true},
+		Ops:         search.All,
 		Search: func(ctx context.Context, c policy.Caller, q onto.Query) ([]comment, error) {
 			a := &search.Args{First: 5}
 			sql, err := search.Compile(q, cols, "i.id", a)
@@ -506,6 +512,7 @@ func (o *Ontology) declareOffers() {
 			"responded_at": {Type: onto.Timestamp, Name: "Answered", NameZh: "答复时间"},
 		},
 		DefaultSort: onto.Sort{Property: "created_at", Desc: true},
+		Ops:         search.All,
 		Search: func(ctx context.Context, c policy.Caller, q onto.Query) ([]offer, error) {
 			a := &search.Args{First: 4}
 			sql, err := search.Compile(q, cols, "i.id", a)
@@ -513,6 +520,14 @@ func (o *Ontology) declareOffers() {
 				return nil, err
 			}
 			return o.offers(ctx, c, sql.Where, sql.OrderBy, q.Limit+1, a.Values...)
+		},
+		Count: func(ctx context.Context, c policy.Caller, q onto.Query, limit int) (int, error) {
+			a := &search.Args{First: 4}
+			filter, err := search.Where(q.Filter, cols, a)
+			if err != nil {
+				return 0, err
+			}
+			return o.countOffers(ctx, c, filter+" AND "+search.Text(q, cols, a), limit, a.Values...)
 		},
 		Get: func(ctx context.Context, c policy.Caller, id string) (offer, error) {
 			found, err := o.offers(ctx, c, "i.id = $4", "i.id", 1, id)
@@ -539,12 +554,25 @@ func (o *Ontology) declareOffers() {
 
 // offers answers offers the caller sent or was sent, and those on items they
 // own, of items not deleted.
-func (o *Ontology) offers(ctx context.Context, c policy.Caller, filter, orderBy string, limit int, more ...any) ([]offer, error) {
-	rows, err := o.d.Pool.Query(ctx, `WITH theirs AS (
+const theirOffers = `WITH theirs AS (
 			SELECT f.id, f.item_id, f.from_user_id, f.to_user_id, f.mode, f.note, f.state, f.created_at, f.responded_at
 			FROM collab.offers f JOIN collab.work_items w ON w.tenant_id = f.tenant_id AND w.id = f.item_id AND w.deleted_at IS NULL
 			WHERE f.tenant_id = $1 AND (f.from_user_id = $2 OR f.to_user_id = $2 OR EXISTS (
-				SELECT 1 FROM collab.work_item_owners ow WHERE ow.tenant_id = f.tenant_id AND ow.item_id = f.item_id AND ow.user_id = $2)))
+				SELECT 1 FROM collab.work_item_owners ow WHERE ow.tenant_id = f.tenant_id AND ow.item_id = f.item_id AND ow.user_id = $2)))`
+
+// countOffers counts the offers offers would answer, up to limit.
+func (o *Ontology) countOffers(ctx context.Context, c policy.Caller, filter string, limit int, more ...any) (int, error) {
+	var n int
+	err := o.d.Pool.QueryRow(ctx, theirOffers+` SELECT count(*) FROM (SELECT 1 FROM theirs i WHERE `+filter+` LIMIT $3) x`,
+		append([]any{c.TenantID, c.UserID, limit}, more...)...).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("count offers: %w", err)
+	}
+	return n, nil
+}
+
+func (o *Ontology) offers(ctx context.Context, c policy.Caller, filter, orderBy string, limit int, more ...any) ([]offer, error) {
+	rows, err := o.d.Pool.Query(ctx, theirOffers+`
 		SELECT id, item_id, from_user_id, to_user_id, mode, note, state, created_at, responded_at FROM theirs i
 		WHERE `+filter+" ORDER BY "+orderBy+" LIMIT $3",
 		append([]any{c.TenantID, c.UserID, limit}, more...)...)

@@ -342,12 +342,12 @@ func TestAnAssistantSendsWhenThePersonLetsIt(t *testing.T) {
 	if got := send("agent-assistant", "req-send-01"); !got.failed || !strings.HasPrefix(got.text, "not_allowed_for_agents") {
 		t.Fatalf("a send without work:apply = %+v", got)
 	}
-	described := call(t, ts.URL, "agent-assistant", "work_describe", map[string]any{})
-	if a := described.data["action_types"].(map[string]any)["work_item.send"].(map[string]any); a["agent_applies"] != false {
+	described := call(t, ts.URL, "agent-assistant", "work_describe", map[string]any{"types": []string{"work_item"}})
+	if a := described.data["actions"].(map[string]any)["work_item.send"].(map[string]any); a["agent_applies"] != false {
 		t.Errorf("work_item.send without work:apply: %v", a)
 	}
-	described = call(t, ts.URL, "agent-apply", "work_describe", map[string]any{})
-	if a := described.data["action_types"].(map[string]any)["work_item.send"].(map[string]any); a["agent_applies"] != true {
+	described = call(t, ts.URL, "agent-apply", "work_describe", map[string]any{"types": []string{"work_item"}})
+	if a := described.data["actions"].(map[string]any)["work_item.send"].(map[string]any); a["agent_applies"] != true {
 		t.Errorf("work_item.send with work:apply: %v", a)
 	}
 	sent := send("agent-apply", "req-send-02")

@@ -20,7 +20,7 @@ import (
 // Column is a property as SQL. Expr is what filters and free text read, and
 // Sort (Expr when empty) what orders. Null is the SQL literal a missing value
 // sorts as, matching Sort's COALESCE, so a cursor on one can be compared; give
-// the lowest value (such as '' or '-infinity') to order as Rows does, missing
+// the lowest value (such as ” or '-infinity') to order as Rows does, missing
 // first. Cast types a placeholder, such as ::numeric. Unsorted refuses a sort.
 type Column struct {
 	Expr, Sort, Null, Cast string
@@ -35,8 +35,14 @@ func (c Column) sortExpr() string {
 }
 
 // Columns are the properties a module can filter or sort on. A property left
-// out answers filter_not_allowed.
+// out answers filter_not_allowed. A missing value is SQL NULL, which ne,
+// not_in and exists false match: map a column that keeps ” for none with
+// NULLIF in its Expr.
 type Columns map[string]Column
+
+// All are the operators of ontology.ExtraOps this package runs, in SQL and
+// in memory: a module on it declares ObjectType.Ops as All.
+var All = ontology.ExtraOps
 
 // Args numbers placeholders from First, after the module's own.
 type Args struct {
@@ -87,16 +93,20 @@ func Where(f *ontology.Filter, cols Columns, a *Args) (string, error) {
 	if f == nil {
 		return "true", nil
 	}
-	if f.And != nil {
-		parts := make([]string, len(f.And))
-		for i := range f.And {
-			part, err := Where(&f.And[i], cols, a)
+	if f.And != nil || f.Or != nil {
+		group, join := f.And, " AND "
+		if f.Or != nil {
+			group, join = f.Or, " OR "
+		}
+		parts := make([]string, len(group))
+		for i := range group {
+			part, err := Where(&group[i], cols, a)
 			if err != nil {
 				return "", err
 			}
 			parts[i] = part
 		}
-		return "(" + strings.Join(parts, " AND ") + ")", nil
+		return "(" + strings.Join(parts, join) + ")", nil
 	}
 	col, ok := cols[f.Property]
 	if !ok {
@@ -112,13 +122,23 @@ func Where(f *ontology.Filter, cols Columns, a *Args) (string, error) {
 	case ontology.Contains:
 		s, _ := f.Value.(string)
 		return fmt.Sprintf("(%s ILIKE '%%' || %s || '%%')", col.Expr, a.Add(likeEscaper.Replace(s))), nil
-	case ontology.In:
+	case ontology.In, ontology.NotIn:
 		values, _ := f.Value.([]any)
 		cast := ""
 		if col.Cast != "" {
 			cast = col.Cast + "[]"
 		}
+		if f.Op == ontology.NotIn {
+			return fmt.Sprintf("(%s IS NULL OR NOT (%s = ANY(%s%s)))", col.Expr, col.Expr, a.Add(array(values)), cast), nil
+		}
 		return fmt.Sprintf("(%s = ANY(%s%s))", col.Expr, a.Add(array(values)), cast), nil
+	case ontology.Ne:
+		return fmt.Sprintf("(%s IS DISTINCT FROM %s%s)", col.Expr, a.Add(f.Value), col.Cast), nil
+	case ontology.Exists:
+		if set, _ := f.Value.(bool); set {
+			return fmt.Sprintf("(%s IS NOT NULL)", col.Expr), nil
+		}
+		return fmt.Sprintf("(%s IS NULL)", col.Expr), nil
 	}
 	return "", ontology.Fail(400, "invalid_request", "unknown op "+string(f.Op))
 }

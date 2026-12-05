@@ -266,8 +266,8 @@ func TestAStepClosedToAgents(t *testing.T) {
 	if strings.Contains(mustJSON(got["actions"]), "交付") || !strings.Contains(mustJSON(got["actions"]), `{"action":"deal.set_stage","allowed":false,"reason":"not_allowed_for_agents"}`) {
 		t.Fatalf("the agent's get: %v", got["actions"])
 	}
-	described := toolData(t, first(w.tool("sales_describe", w.rep, map[string]any{})))
-	for _, raw := range get(described, "tenant", "object_types", "deal", "transitions", "stage").([]any) {
+	described := toolData(t, first(w.tool("sales_describe", w.rep, map[string]any{"types": []string{"deal"}})))
+	for _, raw := range get(described, "types", "deal", "transitions", "stage").([]any) {
 		if raw.(map[string]any)["id"] == "交付" {
 			t.Fatal("describe names a step closed to agents")
 		}
