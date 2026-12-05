@@ -1001,8 +1001,12 @@ func (r *Registry[C]) Apply(ctx context.Context, c C, name string, req ActionReq
 	}
 	// From here the change is made: a failure keeps the key claimed, and a
 	// retry with it answers request_in_progress instead of applying again.
+	// Type and ID default to the object acted on, as Result says.
 	if res.Type == "" {
 		res.Type = a.info.On
+		if res.ID == "" && req.Object != "" {
+			_, _, res.ID, _ = SplitRef(req.Object)
+		}
 	}
 	out := ApplyAnswer{Object: r.changed(ctx, c, res.Type, res.ID)}
 	// A transition leaves its property at its To. The change is made, so this
