@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"reflect"
 	"slices"
 	"strings"
@@ -500,5 +501,35 @@ func TestToolDescriptionsAreShort(t *testing.T) {
 		if n := len(tool.Description); n > 1000 {
 			t.Errorf("%s's description is %d bytes", tool.Name, n)
 		}
+	}
+}
+
+// Each generated tool names its module and role in _meta, the same for every tenant.
+func TestToolsNameThemselvesInMeta(t *testing.T) {
+	tools := ledgermod.New(time.Now).Registry.Tools()
+	roles := []string{}
+	for _, tool := range tools {
+		meta, _ := tool.Meta[ontology.OntologyMeta].(map[string]any)
+		if meta["module"] != "sales" || "sales_"+meta["tool"].(string) != tool.Name {
+			t.Errorf("%s: _meta %v", tool.Name, tool.Meta)
+		}
+		roles = append(roles, meta["tool"].(string))
+	}
+	slices.Sort(roles)
+	if !slices.Equal(roles, []string{"act", "activity", "describe", "get", "links", "propose", "search", "withdraw"}) {
+		t.Errorf("roles %v", roles)
+	}
+}
+
+// No module may take the gateway's prefix.
+func TestTheObjectPrefixIsReserved(t *testing.T) {
+	reg := ontology.New(ontology.Options[ledgermod.Caller]{Module: "things", Prefix: "object",
+		Authenticate: func(*http.Request) (ledgermod.Caller, ontology.Token, error) {
+			return ledgermod.Caller{}, ontology.PersonToken, nil
+		},
+		Who: func(ledgermod.Caller) ontology.Who { return ontology.Who{} },
+		Can: func(ledgermod.Caller, string) bool { return true }})
+	if err := reg.Check(); err == nil || !strings.Contains(err.Error(), "reserved") {
+		t.Fatalf("check: %v", err)
 	}
 }

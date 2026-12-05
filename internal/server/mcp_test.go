@@ -374,3 +374,23 @@ func TestMCPPeople(t *testing.T) {
 		t.Errorf("search = %+v", got)
 	}
 }
+
+// A generated tool lists _meta naming collab and its role, so the gateway can
+// open a collab reference with object_get; collab's own tools list none.
+func TestGeneratedToolsListTheirMeta(t *testing.T) {
+	h := newHarness(t)
+	ts := h.mcpServer()
+	_, out := post(t, ts.URL, "", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+	seen := map[string]any{}
+	for _, entry := range out["result"].(map[string]any)["tools"].([]any) {
+		tool := entry.(map[string]any)
+		meta, _ := tool["_meta"].(map[string]any)
+		seen[tool["name"].(string)] = meta["t10/ontology"]
+	}
+	if got, _ := seen["work_get"].(map[string]any); got["module"] != "collab" || got["tool"] != "get" {
+		t.Errorf("work_get _meta = %v", seen["work_get"])
+	}
+	if seen["work_people"] != nil {
+		t.Errorf("work_people lists %v", seen["work_people"])
+	}
+}
