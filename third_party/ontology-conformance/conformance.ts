@@ -686,6 +686,26 @@ export async function runSuite(base: string, config: Config, log: (line: string)
 		meType ? undefined : "no type has a reference to auth:user",
 	);
 
+	const withSearches = Object.entries(descriptor?.object_types ?? {}).filter(([, t]: [string, Json]) => Object.keys(t.searches ?? {}).length > 0);
+	await check(
+		"named searches run as declared, and an unknown name is refused",
+		async () => {
+			for (const [type, t] of withSearches as [string, Json][]) {
+				for (const [name, s] of Object.entries(t.searches) as [string, Json][]) {
+					const a = await tool(`${prefix}_search`, { type, named: name });
+					must(a.data !== undefined, `${type}'s ${name} answered ${a.error ?? a.text.slice(0, 200)}`);
+					// The same body sent as a search answers the same total: the name ran its own body.
+					const direct = await searchOf(type, s.body);
+					must(direct.status === 200, `${type}'s ${name} body as a search answered ${direct.status} ${direct.text.slice(0, 200)}`);
+					must(a.data.total === direct.body.total, `${type}'s ${name} answered ${a.data.total} matches, its body ${direct.body.total}`);
+				}
+				const unknown = await tool(`${prefix}_search`, { type, named: "conformance_nothing" });
+				must(unknown.error === "unknown_search" && Array.isArray(unknown.details?.allowed), `an unknown name answered ${unknown.error ?? "results"}`);
+			}
+		},
+		withSearches.length > 0 ? undefined : "no type declares named searches",
+	);
+
 	await check("tools are generated and listed the same with no token and an agent's", async () => {
 		const anonymous = await listTools();
 		const names = anonymous.map((t) => t.name);
@@ -1094,6 +1114,21 @@ export async function runSuite(base: string, config: Config, log: (line: string)
 	};
 
 	await check(
+		"act with check validates and changes nothing",
+		async () => {
+			const c = config.auto_apply!;
+			const b = await body(c);
+			const checked = await toolData(`${prefix}_act`, { action: c.action, ...(b.object ? { object: b.object, revision: b.revision } : {}), params: b.params, check: true }, applier);
+			must(checked.valid === true && Array.isArray(checked.errors), `a check of the auto_apply fixture answered ${JSON.stringify(checked).slice(0, 200)}`);
+			if (b.object) {
+				const after = await call("GET", objectPath(b.object), person);
+				must(after.body?.revision === b.revision, `a check moved ${b.object} from revision ${b.revision} to ${after.body?.revision}`);
+			}
+		},
+		noAutoApply,
+	);
+
+	await check(
 		"describe marks the actions this agent may apply",
 		async () => {
 			const plain = await describeAll();
@@ -1246,6 +1281,8 @@ const breaks: Record<string, string> = {
 	"tool-meta": "generated tools name their module and role in _meta",
 	"group-stop": "a group confirm answers every draft",
 	"batch-partial": "a batch is one group, and a refused batch stores nothing",
+	"named-ignored": "named searches run as declared",
+	"check-applies": "act with check validates and changes nothing",
 };
 
 // Configs that don't fit the unbroken stub, and the check each must fail first.

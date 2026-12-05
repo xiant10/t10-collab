@@ -1,6 +1,6 @@
 {
   "module": "collab",
-  "version": 6,
+  "version": 7,
   "object_types": {
     "comment": {
       "label": "Comment",
@@ -387,7 +387,100 @@
         "exists",
         "or"
       ],
-      "count_by": true
+      "count_by": true,
+      "agent_notes": "The user's own tasks are relation eq owner. Unassigned tasks are owner_count eq 0. Tasks not done are status not_in [done, cancelled]. To count, such as tasks per status, search with count_by and limit 0 instead of paging. Prefer the named searches: mine, unassigned, overdue, due_soon and by_status.",
+      "searches": {
+        "by_status": {
+          "label": "Tasks by status",
+          "label_zh": "按状态统计任务",
+          "description": "How many tasks the user may read have each status, with no page.",
+          "body": {
+            "count_by": "status",
+            "limit": 0
+          }
+        },
+        "due_soon": {
+          "label": "My tasks due soon",
+          "label_zh": "我的即将到期任务",
+          "description": "Tasks the user owns that are due within a day.",
+          "body": {
+            "filter": {
+              "and": [
+                {
+                  "property": "relation",
+                  "op": "eq",
+                  "value": "owner"
+                },
+                {
+                  "property": "due_soon",
+                  "op": "eq",
+                  "value": true
+                }
+              ]
+            }
+          }
+        },
+        "mine": {
+          "label": "My open tasks",
+          "label_zh": "我的待办",
+          "description": "Tasks the user owns that aren't done or cancelled, soonest due first.",
+          "body": {
+            "filter": {
+              "and": [
+                {
+                  "property": "relation",
+                  "op": "eq",
+                  "value": "owner"
+                },
+                {
+                  "property": "status",
+                  "op": "not_in",
+                  "value": [
+                    "done",
+                    "cancelled"
+                  ]
+                }
+              ]
+            },
+            "sort": {
+              "property": "deadline"
+            }
+          }
+        },
+        "overdue": {
+          "label": "My overdue tasks",
+          "label_zh": "我的逾期任务",
+          "description": "Tasks the user owns that are past due and not done.",
+          "body": {
+            "filter": {
+              "and": [
+                {
+                  "property": "relation",
+                  "op": "eq",
+                  "value": "owner"
+                },
+                {
+                  "property": "overdue",
+                  "op": "eq",
+                  "value": true
+                }
+              ]
+            }
+          }
+        },
+        "unassigned": {
+          "label": "Unassigned tasks",
+          "label_zh": "无人负责的任务",
+          "description": "Tasks with no owner that the user may read.",
+          "body": {
+            "filter": {
+              "property": "owner_count",
+              "op": "eq",
+              "value": 0
+            }
+          }
+        }
+      }
     }
   },
   "action_types": {

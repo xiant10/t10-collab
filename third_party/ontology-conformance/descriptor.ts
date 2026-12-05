@@ -128,6 +128,17 @@ export function checkDescriptor(d: unknown): string[] {
 			if (!ops.includes(base)) err(`${name}.filter_ops: leaves out ${base}, which every search takes`);
 		}
 		if (t.count_by === true && !ops.includes("exists")) err(`${name}.count_by: counting values needs exists in filter_ops, which counts those with none`);
+		for (const [search, rawSearch] of Object.entries(obj(t.searches))) {
+			const body = obj(obj(rawSearch).body);
+			const where = `${name}.searches.${search}`;
+			checkSearchFilter(where, body.filter, props, ops, err);
+			if (body.count_by !== undefined) {
+				const p = obj(props[String(body.count_by)]);
+				if (t.count_by !== true) err(`${where}: counts by value on a type without count_by`);
+				else if ((p.type !== "enum" && p.type !== "boolean") || p.sensitivity !== undefined) err(`${where}: count_by ${body.count_by} isn't one of its enum or boolean properties without a sensitivity`);
+			}
+			if (body.limit === 0 && body.count_by === undefined) err(`${where}: limit 0 goes with count_by`);
+		}
 		if (t.variant_by !== undefined && obj(props[String(t.variant_by)]).type !== "enum") {
 			err(`${name}.variant_by: ${t.variant_by} isn't one of its enum properties`);
 		}
@@ -215,6 +226,23 @@ function checkTransition(typeName: string, prop: string, tr: Obj, t: Obj, values
 	if (from.length === 0) err(`${where}: ${tr.id} has no from`);
 	for (const v of from) if (!values.includes(v)) err(`${where}: ${tr.id}'s from ${v} isn't one of its values`);
 	if (!values.includes(String(tr.to))) err(`${where}: ${tr.id}'s to ${tr.to} isn't one of its values`);
+}
+
+/** A named search's filter: conditions on declared properties with no sensitivity, with operators the type takes. */
+function checkSearchFilter(where: string, filter: unknown, props: Obj, ops: string[], err: (msg: string) => void, depth = 0): void {
+	if (filter === undefined) return;
+	const f = obj(filter);
+	if (depth > 4) return err(`${where}: the filter nests too deep`);
+	for (const group of ["and", "or"]) {
+		if (f[group] === undefined) continue;
+		if (!ops.includes(group)) err(`${where}: ${group}, which the type's filter_ops leaves out`);
+		for (const sub of (f[group] as unknown[]) ?? []) checkSearchFilter(where, sub, props, ops, err, depth + 1);
+		return;
+	}
+	const p = obj(props[String(f.property)]);
+	if (!(String(f.property) in props)) err(`${where}: ${f.property} isn't one of its properties`);
+	else if (p.sensitivity !== undefined) err(`${where}: ${f.property} is sensitive, which an agent can't filter on`);
+	if (!ops.includes(String(f.op))) err(`${where}: ${f.op}, which the type's filter_ops leaves out`);
 }
 
 /** The tenant layer only adds: values to enums, and properties under new names. */

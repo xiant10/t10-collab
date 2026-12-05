@@ -10,7 +10,10 @@
 // which apply its own scope, field rules and command path.
 package ontology
 
-import "slices"
+import (
+	"encoding/json"
+	"slices"
+)
 
 // Kind is a property's type, one of the contract's set.
 type Kind string
@@ -139,7 +142,24 @@ type ObjectTypeInfo struct {
 	// CountBy says a search on it may count by value: it has a Count and
 	// takes exists, which counts the objects with no value.
 	CountBy bool `json:"count_by,omitempty"`
+	// AgentNotes is English, at most MaxAgentNotes characters, on how to ask
+	// about the type, which agents read.
+	AgentNotes string `json:"agent_notes,omitempty"`
+	// Searches are the type's named searches, which a search runs by name.
+	Searches map[string]NamedSearch `json:"searches,omitempty"`
 }
+
+// NamedSearch is a search declared by name: its labels, an English
+// description, and its body, as a search takes it.
+type NamedSearch struct {
+	Label       string          `json:"label"`
+	LabelZh     string          `json:"label_zh,omitempty"`
+	Description string          `json:"description,omitempty"`
+	Body        json.RawMessage `json:"body"`
+}
+
+// MaxAgentNotes is the longest an object type's agent notes may be.
+const MaxAgentNotes = 600
 
 // ActionTypeInfo is an action type as the descriptor shows it.
 type ActionTypeInfo struct {

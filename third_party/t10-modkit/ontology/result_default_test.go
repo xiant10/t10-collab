@@ -25,7 +25,9 @@ func TestAnEmptyResultAnswersTheObjectActedOn(t *testing.T) {
 			return ontology.Object{ID: r.ID, Title: "One", Revision: 1, Properties: map[string]any{"name": "One"}}
 		}})
 	ontology.AddAction(reg, ontology.ActionType[string, thing]{Name: "thing.touch", Label: "Touch", LabelZh: "碰", On: "thing", Permission: "m:x", Agent: ontology.Never,
-		Apply: func(context.Context, string, thing, ontology.Input) (ontology.Result, error) { return ontology.Result{}, nil }})
+		Apply: func(context.Context, string, thing, ontology.Input) (ontology.Result, error) {
+			return ontology.Result{}, nil
+		}})
 	out, err := reg.Apply(context.Background(), "u", "thing.touch", ontology.ActionRequest{Object: "m:thing:t1", Revision: 1}, ontology.Input{Via: "person"})
 	if err != nil || out.Object == nil || out.Object.Ref != "m:thing:t1" {
 		t.Fatalf("answer: %+v %v", out.Object, err)

@@ -154,7 +154,35 @@
               "exists",
               "or"
             ],
-            "count_by": true
+            "count_by": true,
+            "agent_notes": "A rep's own deals. To count deals by band, search with count_by band and limit 0 rather than paging; large deals are the named search large.",
+            "searches": {
+              "by_band": {
+                "label": "Deals by band",
+                "label_zh": "按评级统计",
+                "description": "How many deals have each band, with no page.",
+                "body": {
+                  "count_by": "band",
+                  "limit": 0
+                }
+              },
+              "large": {
+                "label": "Large deals",
+                "label_zh": "大额商机",
+                "description": "Deals of over 100,000 yuan, largest first.",
+                "body": {
+                  "filter": {
+                    "property": "amount",
+                    "op": "gt",
+                    "value": 10000000
+                  },
+                  "sort": {
+                    "property": "amount",
+                    "desc": true
+                  }
+                }
+              }
+            }
           },
           "item": {
             "label": "Meeting or to-do",
@@ -670,7 +698,35 @@
               "exists",
               "or"
             ],
-            "count_by": true
+            "count_by": true,
+            "agent_notes": "A rep's own deals. To count deals by band, search with count_by band and limit 0 rather than paging; large deals are the named search large.",
+            "searches": {
+              "by_band": {
+                "label": "Deals by band",
+                "label_zh": "按评级统计",
+                "description": "How many deals have each band, with no page.",
+                "body": {
+                  "count_by": "band",
+                  "limit": 0
+                }
+              },
+              "large": {
+                "label": "Large deals",
+                "label_zh": "大额商机",
+                "description": "Deals of over 100,000 yuan, largest first.",
+                "body": {
+                  "filter": {
+                    "property": "amount",
+                    "op": "gt",
+                    "value": 10000000
+                  },
+                  "sort": {
+                    "property": "amount",
+                    "desc": true
+                  }
+                }
+              }
+            }
           },
           "item": {
             "label": "Meeting or to-do",
@@ -1089,7 +1145,35 @@
               "exists",
               "or"
             ],
-            "count_by": true
+            "count_by": true,
+            "agent_notes": "A rep's own deals. To count deals by band, search with count_by band and limit 0 rather than paging; large deals are the named search large.",
+            "searches": {
+              "by_band": {
+                "label": "Deals by band",
+                "label_zh": "按评级统计",
+                "description": "How many deals have each band, with no page.",
+                "body": {
+                  "count_by": "band",
+                  "limit": 0
+                }
+              },
+              "large": {
+                "label": "Large deals",
+                "label_zh": "大额商机",
+                "description": "Deals of over 100,000 yuan, largest first.",
+                "body": {
+                  "filter": {
+                    "property": "amount",
+                    "op": "gt",
+                    "value": 10000000
+                  },
+                  "sort": {
+                    "property": "amount",
+                    "desc": true
+                  }
+                }
+              }
+            }
           },
           "item": {
             "label": "Meeting or to-do",
@@ -1560,7 +1644,35 @@
               "exists",
               "or"
             ],
-            "count_by": true
+            "count_by": true,
+            "agent_notes": "A rep's own deals. To count deals by band, search with count_by band and limit 0 rather than paging; large deals are the named search large.",
+            "searches": {
+              "by_band": {
+                "label": "Deals by band",
+                "label_zh": "按评级统计",
+                "description": "How many deals have each band, with no page.",
+                "body": {
+                  "count_by": "band",
+                  "limit": 0
+                }
+              },
+              "large": {
+                "label": "Large deals",
+                "label_zh": "大额商机",
+                "description": "Deals of over 100,000 yuan, largest first.",
+                "body": {
+                  "filter": {
+                    "property": "amount",
+                    "op": "gt",
+                    "value": 10000000
+                  },
+                  "sort": {
+                    "property": "amount",
+                    "desc": true
+                  }
+                }
+              }
+            }
           },
           "item": {
             "label": "Meeting or to-do",
@@ -2163,7 +2275,7 @@
           ]
         },
         "undo": {
-          "id": "undo_d28889c0766d0fe3e6bdb8e983830072",
+          "id": "undo_9e06a43dffb48db38ac93b5b48e2cc30",
           "expires_at": "2026-11-27T08:00:00Z"
         }
       }
@@ -2224,7 +2336,7 @@
     {
       "module": "sales",
       "method": "POST",
-      "path": "/v1/undo/undo_d28889c0766d0fe3e6bdb8e983830072",
+      "path": "/v1/undo/undo_9e06a43dffb48db38ac93b5b48e2cc30",
       "body": "{}",
       "status": 200,
       "response": {
@@ -2277,7 +2389,7 @@
       "response": {
         "proposals": [
           {
-            "id": "proposal_e1182790ab01e42bdcc0ea5084898937",
+            "id": "proposal_d604d99a72c5a1413de1fbb0a3b25128",
             "action": "ticket.send",
             "object": "sales:deal:deal_0002",
             "revision": 3,
@@ -2289,7 +2401,7 @@
             "expires_at": "2026-12-03T08:01:00Z"
           },
           {
-            "id": "proposal_4d9d763fc88afd556ee04c5eae2c46eb",
+            "id": "proposal_ce43761bd2fcd7de674829b308148374",
             "action": "ticket.send",
             "object": "sales:deal:deal_0002",
             "revision": 3,
@@ -2306,7 +2418,7 @@
     {
       "module": "sales",
       "method": "POST",
-      "path": "/v1/proposals/proposal_4d9d763fc88afd556ee04c5eae2c46eb/confirm",
+      "path": "/v1/proposals/proposal_ce43761bd2fcd7de674829b308148374/confirm",
       "body": "{\"params\":{\"title\":\"Quote, revised\"}}",
       "status": 200,
       "response": {
@@ -2354,11 +2466,11 @@
     {
       "module": "sales",
       "method": "POST",
-      "path": "/v1/proposals/proposal_e1182790ab01e42bdcc0ea5084898937/dismiss",
+      "path": "/v1/proposals/proposal_d604d99a72c5a1413de1fbb0a3b25128/dismiss",
       "body": "{}",
       "status": 200,
       "response": {
-        "id": "proposal_e1182790ab01e42bdcc0ea5084898937",
+        "id": "proposal_d604d99a72c5a1413de1fbb0a3b25128",
         "status": "dismissed"
       }
     },
@@ -2370,7 +2482,7 @@
       "response": {
         "proposals": [
           {
-            "id": "proposal_4ecefc1a751f967f84615a626352410b",
+            "id": "proposal_a49e4e3348fe49e9dc0a36a41c7045db",
             "action": "ticket.send",
             "object": "sales:deal:deal_0002",
             "revision": 4,
@@ -2381,12 +2493,12 @@
             "created_at": "2026-11-26T08:03:00.001Z",
             "expires_at": "2026-12-03T08:03:00Z",
             "group": {
-              "id": "group_0a86915fc41b359721728036f0df30f2",
+              "id": "group_f53cfd81340938ad957bedaef0be6c78",
               "title": "Two more"
             }
           },
           {
-            "id": "proposal_e7058f120d25e20ef769ebed557bd721",
+            "id": "proposal_08daca85720915cb07209048294e72d4",
             "action": "ticket.send",
             "object": "sales:deal:deal_0002",
             "revision": 4,
@@ -2397,12 +2509,12 @@
             "created_at": "2026-11-26T08:03:00Z",
             "expires_at": "2026-12-03T08:03:00Z",
             "group": {
-              "id": "group_0a86915fc41b359721728036f0df30f2",
+              "id": "group_f53cfd81340938ad957bedaef0be6c78",
               "title": "Two more"
             }
           },
           {
-            "id": "proposal_0d486e86c8af0b7b87e5f67c5a1c1345",
+            "id": "proposal_c48a6be8d080d0602ce38ccba8d75234",
             "action": "ticket.send",
             "object": "sales:deal:deal_0002",
             "revision": 4,
@@ -2413,12 +2525,12 @@
             "created_at": "2026-11-26T08:02:00.001Z",
             "expires_at": "2026-12-03T08:02:00Z",
             "group": {
-              "id": "group_5d7a13f2f4e68dd7056d64cfd8c2ee48",
+              "id": "group_bb078b729f40cd3e8a3abd39ded7e24e",
               "title": "Two tickets"
             }
           },
           {
-            "id": "proposal_3c3ab5f22ce9879ec8dce0e47360b566",
+            "id": "proposal_950ae0030b03d5f537ea1f2ac80237c8",
             "action": "ticket.send",
             "object": "sales:deal:deal_0002",
             "revision": 4,
@@ -2429,7 +2541,7 @@
             "created_at": "2026-11-26T08:02:00Z",
             "expires_at": "2026-12-03T08:02:00Z",
             "group": {
-              "id": "group_5d7a13f2f4e68dd7056d64cfd8c2ee48",
+              "id": "group_bb078b729f40cd3e8a3abd39ded7e24e",
               "title": "Two tickets"
             }
           }
@@ -2439,13 +2551,13 @@
     {
       "module": "sales",
       "method": "POST",
-      "path": "/v1/proposals/groups/group_5d7a13f2f4e68dd7056d64cfd8c2ee48/confirm",
+      "path": "/v1/proposals/groups/group_bb078b729f40cd3e8a3abd39ded7e24e/confirm",
       "body": "{}",
       "status": 200,
       "response": {
         "results": [
           {
-            "proposal": "proposal_3c3ab5f22ce9879ec8dce0e47360b566",
+            "proposal": "proposal_950ae0030b03d5f537ea1f2ac80237c8",
             "object": {
               "ref": "sales:deal:deal_0002",
               "type": "deal",
@@ -2487,7 +2599,7 @@
             }
           },
           {
-            "proposal": "proposal_0d486e86c8af0b7b87e5f67c5a1c1345",
+            "proposal": "proposal_c48a6be8d080d0602ce38ccba8d75234",
             "object": {
               "ref": "sales:deal:deal_0002",
               "type": "deal",
@@ -2534,20 +2646,20 @@
     {
       "module": "sales",
       "method": "POST",
-      "path": "/v1/proposals/groups/group_0a86915fc41b359721728036f0df30f2/dismiss",
+      "path": "/v1/proposals/groups/group_f53cfd81340938ad957bedaef0be6c78/dismiss",
       "body": "{}",
       "status": 200,
       "response": {
         "dismissed": [
-          "proposal_e7058f120d25e20ef769ebed557bd721",
-          "proposal_4ecefc1a751f967f84615a626352410b"
+          "proposal_08daca85720915cb07209048294e72d4",
+          "proposal_a49e4e3348fe49e9dc0a36a41c7045db"
         ]
       }
     },
     {
       "module": "sales",
       "method": "POST",
-      "path": "/v1/proposals/groups/group_0a86915fc41b359721728036f0df30f2/dismiss",
+      "path": "/v1/proposals/groups/group_f53cfd81340938ad957bedaef0be6c78/dismiss",
       "body": "{}",
       "status": 409,
       "response": {
@@ -2736,6 +2848,7 @@
             "title": "name"
           },
           "deal": {
+            "agent_notes": "A rep's own deals. To count deals by band, search with count_by band and limit 0 rather than paging; large deals are the named search large.",
             "count_by": true,
             "description": "One opportunity at an account, scored from its ledger.",
             "filter_ops": [
@@ -2809,6 +2922,33 @@
                 "derived": true,
                 "sources": true,
                 "type": "enum"
+              }
+            },
+            "searches": {
+              "by_band": {
+                "body": {
+                  "count_by": "band",
+                  "limit": 0
+                },
+                "description": "How many deals have each band, with no page.",
+                "label": "Deals by band",
+                "label_zh": "按评级统计"
+              },
+              "large": {
+                "body": {
+                  "filter": {
+                    "op": "gt",
+                    "property": "amount",
+                    "value": 10000000
+                  },
+                  "sort": {
+                    "desc": true,
+                    "property": "amount"
+                  }
+                },
+                "description": "Deals of over 100,000 yuan, largest first.",
+                "label": "Large deals",
+                "label_zh": "大额商机"
               }
             },
             "text_search": [
@@ -3209,6 +3349,7 @@
             "title": "name"
           },
           "deal": {
+            "agent_notes": "A rep's own deals. To count deals by band, search with count_by band and limit 0 rather than paging; large deals are the named search large.",
             "count_by": true,
             "description": "One opportunity at an account, scored from its ledger.",
             "filter_ops": [
@@ -3282,6 +3423,33 @@
                 "derived": true,
                 "sources": true,
                 "type": "enum"
+              }
+            },
+            "searches": {
+              "by_band": {
+                "body": {
+                  "count_by": "band",
+                  "limit": 0
+                },
+                "description": "How many deals have each band, with no page.",
+                "label": "Deals by band",
+                "label_zh": "按评级统计"
+              },
+              "large": {
+                "body": {
+                  "filter": {
+                    "op": "gt",
+                    "property": "amount",
+                    "value": 10000000
+                  },
+                  "sort": {
+                    "desc": true,
+                    "property": "amount"
+                  }
+                },
+                "description": "Deals of over 100,000 yuan, largest first.",
+                "label": "Large deals",
+                "label_zh": "大额商机"
               }
             },
             "text_search": [
@@ -3836,7 +4004,7 @@
         },
         "undo": {
           "expires_at": "2026-11-27T08:00:00Z",
-          "id": "undo_d28889c0766d0fe3e6bdb8e983830072"
+          "id": "undo_9e06a43dffb48db38ac93b5b48e2cc30"
         }
       }
     },
@@ -3901,7 +4069,7 @@
       "op": "undo",
       "token": "person",
       "args": {
-        "id": "undo_d28889c0766d0fe3e6bdb8e983830072",
+        "id": "undo_9e06a43dffb48db38ac93b5b48e2cc30",
         "module": "sales"
       },
       "result": {
@@ -3960,7 +4128,7 @@
             "agent": "agent:fixture",
             "created_at": "2026-11-26T08:01:00Z",
             "expires_at": "2026-12-03T08:01:00Z",
-            "id": "proposal_e1182790ab01e42bdcc0ea5084898937",
+            "id": "proposal_d604d99a72c5a1413de1fbb0a3b25128",
             "object": "sales:deal:deal_0002",
             "params": {
               "title": "Visit"
@@ -3972,7 +4140,7 @@
             "agent": "agent:fixture",
             "created_at": "2026-11-26T08:00:00Z",
             "expires_at": "2026-12-03T08:00:00Z",
-            "id": "proposal_4d9d763fc88afd556ee04c5eae2c46eb",
+            "id": "proposal_ce43761bd2fcd7de674829b308148374",
             "object": "sales:deal:deal_0002",
             "params": {
               "title": "Quote"
@@ -3992,7 +4160,7 @@
             "title": "Quote, revised"
           }
         },
-        "id": "proposal_4d9d763fc88afd556ee04c5eae2c46eb",
+        "id": "proposal_ce43761bd2fcd7de674829b308148374",
         "module": "sales"
       },
       "result": {
@@ -4042,7 +4210,7 @@
       "op": "dismiss",
       "token": "person",
       "args": {
-        "id": "proposal_e1182790ab01e42bdcc0ea5084898937",
+        "id": "proposal_d604d99a72c5a1413de1fbb0a3b25128",
         "module": "sales"
       },
       "result": {}
@@ -4062,10 +4230,10 @@
             "created_at": "2026-11-26T08:03:00.001Z",
             "expires_at": "2026-12-03T08:03:00Z",
             "group": {
-              "id": "group_0a86915fc41b359721728036f0df30f2",
+              "id": "group_f53cfd81340938ad957bedaef0be6c78",
               "title": "Two more"
             },
-            "id": "proposal_4ecefc1a751f967f84615a626352410b",
+            "id": "proposal_a49e4e3348fe49e9dc0a36a41c7045db",
             "object": "sales:deal:deal_0002",
             "params": {
               "title": "B"
@@ -4078,10 +4246,10 @@
             "created_at": "2026-11-26T08:03:00Z",
             "expires_at": "2026-12-03T08:03:00Z",
             "group": {
-              "id": "group_0a86915fc41b359721728036f0df30f2",
+              "id": "group_f53cfd81340938ad957bedaef0be6c78",
               "title": "Two more"
             },
-            "id": "proposal_e7058f120d25e20ef769ebed557bd721",
+            "id": "proposal_08daca85720915cb07209048294e72d4",
             "object": "sales:deal:deal_0002",
             "params": {
               "title": "A"
@@ -4094,10 +4262,10 @@
             "created_at": "2026-11-26T08:02:00.001Z",
             "expires_at": "2026-12-03T08:02:00Z",
             "group": {
-              "id": "group_5d7a13f2f4e68dd7056d64cfd8c2ee48",
+              "id": "group_bb078b729f40cd3e8a3abd39ded7e24e",
               "title": "Two tickets"
             },
-            "id": "proposal_0d486e86c8af0b7b87e5f67c5a1c1345",
+            "id": "proposal_c48a6be8d080d0602ce38ccba8d75234",
             "object": "sales:deal:deal_0002",
             "params": {
               "title": "B"
@@ -4110,10 +4278,10 @@
             "created_at": "2026-11-26T08:02:00Z",
             "expires_at": "2026-12-03T08:02:00Z",
             "group": {
-              "id": "group_5d7a13f2f4e68dd7056d64cfd8c2ee48",
+              "id": "group_bb078b729f40cd3e8a3abd39ded7e24e",
               "title": "Two tickets"
             },
-            "id": "proposal_3c3ab5f22ce9879ec8dce0e47360b566",
+            "id": "proposal_950ae0030b03d5f537ea1f2ac80237c8",
             "object": "sales:deal:deal_0002",
             "params": {
               "title": "A"
@@ -4128,7 +4296,7 @@
       "op": "confirm group",
       "token": "person",
       "args": {
-        "id": "group_5d7a13f2f4e68dd7056d64cfd8c2ee48",
+        "id": "group_bb078b729f40cd3e8a3abd39ded7e24e",
         "module": "sales"
       },
       "result": {
@@ -4173,7 +4341,7 @@
               "title": "Line 2 upgrade",
               "type": "deal"
             },
-            "proposal": "proposal_3c3ab5f22ce9879ec8dce0e47360b566"
+            "proposal": "proposal_950ae0030b03d5f537ea1f2ac80237c8"
           },
           {
             "object": {
@@ -4215,7 +4383,7 @@
               "title": "Line 2 upgrade",
               "type": "deal"
             },
-            "proposal": "proposal_0d486e86c8af0b7b87e5f67c5a1c1345"
+            "proposal": "proposal_c48a6be8d080d0602ce38ccba8d75234"
           }
         ]
       }
@@ -4225,13 +4393,13 @@
       "op": "dismiss group",
       "token": "person",
       "args": {
-        "id": "group_0a86915fc41b359721728036f0df30f2",
+        "id": "group_f53cfd81340938ad957bedaef0be6c78",
         "module": "sales"
       },
       "result": {
         "dismissed": [
-          "proposal_e7058f120d25e20ef769ebed557bd721",
-          "proposal_4ecefc1a751f967f84615a626352410b"
+          "proposal_08daca85720915cb07209048294e72d4",
+          "proposal_a49e4e3348fe49e9dc0a36a41c7045db"
         ]
       }
     },
@@ -4240,7 +4408,7 @@
       "op": "dismiss group",
       "token": "person",
       "args": {
-        "id": "group_0a86915fc41b359721728036f0df30f2",
+        "id": "group_f53cfd81340938ad957bedaef0be6c78",
         "module": "sales"
       },
       "error": {

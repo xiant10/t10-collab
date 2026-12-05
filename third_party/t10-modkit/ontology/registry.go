@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // Token says whose token a request carries.
@@ -130,6 +131,14 @@ type ObjectType[C, R any] struct {
 	// Transitions declare a fixed lifecycle of its enum properties, by
 	// property, which an action's transition parameter picks from.
 	Transitions map[string][]Transition
+	// AgentNotes tells agents, in English and at most MaxAgentNotes
+	// characters, how to ask about the type, such as which property means
+	// "mine" and that counts use count_by.
+	AgentNotes string
+	// Searches are searches declared by name, which an agent or a client runs
+	// with named. Each body is checked at registration as an agent's search
+	// of the core's properties.
+	Searches map[string]NamedSearch
 	// Ops are the operators of ExtraOps its Search and Count take, beside
 	// BaseOps. ontology/search takes them all (search.All). A search with
 	// another is refused before Search is called.
@@ -296,7 +305,8 @@ func AddObject[C, R any](reg *Registry[C], t ObjectType[C, R]) {
 		info: ObjectTypeInfo{Label: t.Label, LabelZh: t.LabelZh, Description: t.Description, Title: t.Title,
 			Implements: nonNil(t.Implements), Properties: nonNilMap(t.Properties), Links: nonNilMap(t.Links),
 			TextSearch: t.TextSearch, VariantBy: t.VariantBy, Transitions: t.Transitions,
-			FilterOps: FilterOps(t.Ops), CountBy: t.Count != nil && slices.Contains(t.Ops, Exists)},
+			FilterOps: FilterOps(t.Ops), CountBy: t.Count != nil && slices.Contains(t.Ops, Exists),
+			AgentNotes: t.AgentNotes, Searches: t.Searches},
 		ops:         slices.Clone(t.Ops),
 		defaultSort: t.DefaultSort,
 		count:       t.Count,
@@ -419,6 +429,9 @@ func (r *Registry[C]) Check() error {
 	if err := CheckCore(r.Core()); err != nil {
 		errs = append(errs, err.Error())
 	}
+	for _, name := range sortedKeys(r.types) {
+		errs = append(errs, checkHints(name, r.types[name])...)
+	}
 	for name, a := range r.actions {
 		if a.info.Agent != Never && r.opts.Proposals == nil {
 			errs = append(errs, name+": an agent may propose it, so options need Proposals")
@@ -476,4 +489,29 @@ func nonNilMap[K comparable, V any](m map[K]V) map[K]V {
 		return map[K]V{}
 	}
 	return m
+}
+
+// checkHints refuses agent notes over MaxAgentNotes, search names that aren't
+// lowercase words joined by _, and named searches an agent couldn't run: each
+// body is decoded as an agent's search of the core's properties, with the
+// type's operators and counting.
+func checkHints[C any](name string, t *objectEntry[C]) []string {
+	var errs []string
+	if n := utf8.RuneCountInString(t.info.AgentNotes); n > MaxAgentNotes {
+		errs = append(errs, fmt.Sprintf("%s: agent notes are %d characters, more than %d", name, n, MaxAgentNotes))
+	}
+	for _, search := range sortedKeys(t.info.Searches) {
+		s := t.info.Searches[search]
+		if !keyPattern.MatchString(search) {
+			errs = append(errs, fmt.Sprintf("%s.searches.%s: a name is lowercase words joined by _", name, search))
+		}
+		if s.Label == "" || s.LabelZh == "" {
+			errs = append(errs, fmt.Sprintf("%s.searches.%s: needs label and label_zh", name, search))
+		}
+		if _, e := DecodeSearch(s.Body, t.info.Properties, SearchRules{DefaultSort: t.defaultSort, Agent: true, TextSearch: t.info.TextSearch,
+			Ops: t.ops, User: "check", CountBy: t.info.CountBy}); e != nil {
+			errs = append(errs, fmt.Sprintf("%s.searches.%s: %s", name, search, e.Error()))
+		}
+	}
+	return errs
 }
