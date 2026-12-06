@@ -37,6 +37,10 @@ type Change struct {
 // (package stalls). Every other event on the item clears its marks.
 const AgentStalled = "work.agent_stalled"
 
+// AgentResumed is the change a person makes by waking the agent account that
+// holds an item (POST /v1/work-items/{id}/resume). It wakes only that agent.
+const AgentResumed = "agent.resumed"
+
 // Record writes the event and one notification per person to tell. Any event
 // on an item but AgentStalled clears the item's stall marks.
 func Record(ctx context.Context, tx pgx.Tx, c policy.Caller, ch Change) error {
@@ -131,6 +135,7 @@ var AgentEvents = map[string]string{
 	"comment.added":   "work.commented",
 	"item.created":    "work_group.item_added",
 	"workflow.moved":  "work.assigned",
+	AgentResumed:      "work.resumed",
 	// Questions: see docs/questions.md.
 	"question.asked":       "work.asked",
 	"question.readdressed": "work.asked",
@@ -140,6 +145,7 @@ var AgentEvents = map[string]string{
 // directEvents are the changes that wake only one agent account, named by
 // this key of their detail, whatever its place on the item.
 var directEvents = map[string]string{
+	AgentResumed:           "user_id",
 	"question.asked":       "to",
 	"question.readdressed": "to",
 	"question.answered":    "asker",
@@ -483,7 +489,7 @@ func (s *Service) Attention(ctx context.Context, c policy.Caller, since time.Tim
 			(SELECT count(*) FROM offers WHERE from_user_id = $2 AND state = 'declined' AND responded_at >= $3),
 			(SELECT count(*) FROM offers WHERE from_user_id = $2 AND state = 'pending' AND created_at < now() - interval '2 days'),
 			(SELECT count(DISTINCT s.item_id) FROM collab.stalls s JOIN items i ON i.tenant_id = s.tenant_id AND i.id = s.item_id
-			 WHERE s.tenant_id = $1 AND s.notified_user_id = $2)`, visible),
+			 WHERE s.tenant_id = $1 AND s.attention_user_id = $2)`, visible),
 		c.TenantID, c.UserID, since).Scan(&a.OffersToAnswer, &a.NewAssignments, &a.DueSoon, &a.Overdue, &a.Declined, &a.WaitingOffers, &a.AgentsStalled)
 	if err != nil {
 		return Attention{}, fmt.Errorf("count attention: %w", err)

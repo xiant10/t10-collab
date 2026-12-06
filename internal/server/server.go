@@ -66,6 +66,8 @@ var manifest = map[string]any{
 		"work.offered", "work.assigned", "work.accepted", "work.declined", "work.commented", "work_group.item_added",
 		// A question to the agent, and the answer to one it asked: docs/questions.md.
 		"work.asked", "work.answered",
+		// A person woke the agent holding an item: docs/workflows.md.
+		"work.resumed",
 	},
 }
 
@@ -156,6 +158,7 @@ func (s *Server) routes() []route {
 		{"DELETE", "/v1/work-items/{id}/collaborators/{user}", policy.ActionWrite, s.handleRemoveCollaborator},
 		{"GET", "/v1/work-items/{id}/comments", policy.ActionRead, s.handleListComments},
 		{"POST", "/v1/work-items/{id}/comments", policy.ActionWrite, s.handleAddComment},
+		{"POST", "/v1/work-items/{id}/resume", policy.ActionWrite, s.handleResume},
 		{"POST", "/v1/work-items/{id}/links", policy.ActionWrite, s.handleAddLink},
 		{"DELETE", "/v1/work-items/{id}/links/{link}", policy.ActionWrite, s.handleRemoveLink},
 		{"POST", "/v1/work-items/{id}/send", policy.ActionSend, s.handleSend},
@@ -558,6 +561,7 @@ func classify(err error) (status int, code, message string) {
 		{workitems.ErrAlreadyOwner, http.StatusConflict, "already_owner"},
 		{workitems.ErrAlreadyOwned, http.StatusConflict, "already_owned"},
 		{workitems.ErrClosed, http.StatusConflict, "item_closed"},
+		{workitems.ErrNotHeld, http.StatusConflict, "not_held"},
 		{workitems.ErrWorkGroupArchived, http.StatusConflict, "work_group_archived"},
 		{workitems.ErrTooManyLinks, http.StatusConflict, "too_many_links"},
 		{workitems.ErrNotForType, http.StatusConflict, "not_for_type"},
@@ -879,6 +883,22 @@ func (s *Server) handleAddComment(w http.ResponseWriter, r *http.Request, c poli
 		return
 	}
 	writeJSON(w, http.StatusCreated, comment)
+}
+
+// handleResume wakes the agent account holding an item, for a person who may
+// comment on it, with no comment: docs/workflows.md, "When an agent's run ends".
+func (s *Server) handleResume(w http.ResponseWriter, r *http.Request, c policy.Caller) {
+	var req struct {
+		Agent string `json:"agent"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if err := s.Items.Resume(r.Context(), c, r.PathValue("id"), req.Agent); err != nil {
+		failure(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) handleAddLink(w http.ResponseWriter, r *http.Request, c policy.Caller) {

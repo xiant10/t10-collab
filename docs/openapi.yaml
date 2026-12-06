@@ -134,12 +134,12 @@ paths:
                   overdue: {type: integer}
                   declined: {type: integer}
                   waiting_offers: {type: integer}
-                  agents_stalled: {type: integer, description: Items with an agent teammate stalled on them whose notice went to this person}
+                  agents_stalled: {type: integer, description: Items with an agent teammate's mark that names this person}
         default: {$ref: "#/components/responses/Error"}
   /v1/runs:
     post:
       summary: How a run about one of collab's items ended, from t10-automations
-      description: "Only t10-automations' service token can call this (403 otherwise). A done run whose agent still owns the item, or has an offer pending on it, and recorded no event on it since started_at marks the agent stalled and notifies the workflow's lead, or else whoever sent the agent the item. A result for another module's record, or a firing already taken, changes nothing. See docs/workflows.md, Stalled agents."
+      description: "Only t10-automations' service token can call this (403 otherwise). A run whose agent still owns the item, or has an offer pending on it, marks the agent when it ended stopped, failed or skipped, or ended done with no event of the agent's on the item since started_at. A done, failed or skipped mark notifies the workflow's lead, or else whoever sent the agent the item; a stopped one names who stopped it and notifies nobody. A result for another module's record, or a firing already taken, changes nothing. See docs/workflows.md, When an agent's run ends."
       operationId: postRunResult
       requestBody:
         required: true
@@ -154,6 +154,8 @@ paths:
                 principal: {type: string, description: The agent account the run ran as}
                 tenant: {type: string}
                 state: {type: string, enum: [done, failed, skipped, stopped]}
+                reason: {type: string, description: "For failed and skipped: consent_ended, grant_refused, not_teammate, daily_limit, hop_limit, no_runner, time_limit, missed, no_answer or error. An unknown code is kept as error"}
+                stopped_by: {type: string, description: For stopped, the person who stopped it}
                 started_at: {type: string, format: date-time}
                 finished_at: {type: string, format: date-time}
       responses:
@@ -523,13 +525,16 @@ paths:
                         items: {$ref: "#/components/schemas/Question"}
                       stalled:
                         type: array
-                        description: Agent teammates whose run ended without acting on the item, until anyone acts on it
+                        description: Agent teammates whose run ended with them still holding the item, until anyone acts on it
                         items:
                           type: object
                           properties:
                             user_id: {type: string}
                             since: {type: string, format: date-time}
                             firing: {type: string}
+                            state: {type: string, enum: [done, stopped, failed, skipped], description: How the run ended; done means without acting}
+                            reason: {type: string, description: "t10-automations' code for a failed or skipped run, else empty"}
+                            stopped_by: {type: string, description: Who stopped a stopped run, else empty}
         default: {$ref: "#/components/responses/Error"}
     patch:
       summary: Edit fields or status
@@ -668,6 +673,25 @@ paths:
       operationId: removeCollaborator
       responses:
         "204": {description: Removed}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/work-items/{id}/resume:
+    parameters:
+      - {$ref: "#/components/parameters/id"}
+    post:
+      summary: Wake the agent account holding the item, with no comment
+      description: "For a person who can read the item. Records agent.resumed, which clears its marks and resets its agent hop count, and wakes only that agent with work.resumed. 409 not_held when the agent neither owns the item nor has an offer pending on it; 403 to an agent account. See docs/workflows.md, Resume."
+      operationId: resumeAgent
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [agent]
+              properties:
+                agent: {type: string, description: The agent account holding the item}
+      responses:
+        "204": {description: Woken}
         default: {$ref: "#/components/responses/Error"}
   /v1/work-items/{id}/comments:
     parameters:
@@ -1784,6 +1808,7 @@ components:
         - invalid_request
         - invalid_token
         - item_closed
+        - not_held
         - invalid_unit
         - last_work_group_owner
         - last_owner

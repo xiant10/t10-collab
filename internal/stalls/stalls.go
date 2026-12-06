@@ -1,8 +1,10 @@
-// Package stalls marks an agent teammate stalled on an item: its run ended
-// done, and it did nothing on the item during it. t10-automations posts each
-// run's result (POST /v1/runs); a mark tells one person, the workflow's lead or
-// whoever sent the agent the item, and any later event on the item clears it
-// (activity.Record). See docs/workflows.md, "Stalled agents".
+// Package stalls marks an agent teammate on an item whose run ended with the
+// agent still holding it: done with nothing done on the item, or stopped,
+// failed or skipped. t10-automations posts each run's result (POST /v1/runs).
+// A mark names one person to step in: the workflow's lead or whoever sent the
+// agent the item, who's told, or for a stopped run the person who stopped it,
+// who isn't. Any later event on the item clears it (activity.Record). See
+// docs/workflows.md, "When an agent's run ends".
 package stalls
 
 import (
@@ -36,25 +38,39 @@ const (
 // maxFiring bounds a firing's ID.
 const maxFiring = 100
 
+// Reasons are t10-automations' codes for why a run failed or was skipped. A
+// code not here is kept as ReasonError.
+var Reasons = []string{"consent_ended", "grant_refused", "not_teammate", "daily_limit", "hop_limit", "no_runner", "time_limit", "missed", "no_answer", ReasonError}
+
+// ReasonError is the code for anything the others don't name.
+const ReasonError = "error"
+
 // ErrInvalid means a result failed validation.
 var ErrInvalid = errors.New("invalid run result")
 
-// Result is how one firing ended: IDs, a state and times, nothing else.
+// Result is how one firing ended: IDs, a state, a code and times, nothing else.
 type Result struct {
-	Firing     string    `json:"firing"`
-	Ref        string    `json:"ref"`
-	Principal  string    `json:"principal"`
-	Tenant     string    `json:"tenant"`
-	State      string    `json:"state"`
+	Firing    string `json:"firing"`
+	Ref       string `json:"ref"`
+	Principal string `json:"principal"`
+	Tenant    string `json:"tenant"`
+	State     string `json:"state"`
+	// Reason is the code for a failed or skipped run, StoppedBy who stopped a
+	// stopped one. Results from before add-agent-run-resume have neither.
+	Reason     string    `json:"reason,omitempty"`
+	StoppedBy  string    `json:"stopped_by,omitempty"`
 	StartedAt  time.Time `json:"started_at"`
 	FinishedAt time.Time `json:"finished_at"`
 }
 
 // Stall is one agent's mark on an item, as an item read shows it.
 type Stall struct {
-	UserID string    `json:"user_id"`
-	Since  time.Time `json:"since"`
-	Firing string    `json:"firing"`
+	UserID    string    `json:"user_id"`
+	Since     time.Time `json:"since"`
+	Firing    string    `json:"firing"`
+	State     string    `json:"state"`
+	Reason    string    `json:"reason"`
+	StoppedBy string    `json:"stopped_by"`
 }
 
 // Service takes run results and reads marks.
@@ -74,18 +90,36 @@ func (r Result) check() error {
 	if !slices.Contains([]string{StateDone, StateFailed, StateSkipped, StateStopped}, r.State) {
 		return ErrInvalid
 	}
+	if r.StoppedBy != "" && !people.ValidID(r.StoppedBy) {
+		return ErrInvalid
+	}
 	return nil
 }
 
-// Take records a run's result, and marks its agent stalled on the item when the
-// run ended done, the agent still owns the item or has an offer pending on it,
-// and it recorded no event on the item since the run started. A result for
-// another module's record, or for a firing already taken, changes nothing. It
-// reports whether it made a new mark.
+// normal keeps only what a result's state has: a known reason for a failed or
+// skipped run, and who stopped a stopped one.
+func (r *Result) normal() {
+	if r.State != StateFailed && r.State != StateSkipped {
+		r.Reason = ""
+	} else if !slices.Contains(Reasons, r.Reason) {
+		r.Reason = ReasonError
+	}
+	if r.State != StateStopped {
+		r.StoppedBy = ""
+	}
+}
+
+// Take records a run's result, and marks its agent on the item when the agent
+// still owns the item or has an offer pending on it, and the run ended done
+// with no event of the agent's on the item since the run started, or ended
+// stopped, failed or skipped. A result for another module's record, or for a
+// firing already taken, changes nothing. It reports whether it made or changed
+// a mark.
 func (s *Service) Take(ctx context.Context, r Result) (bool, error) {
 	if err := r.check(); err != nil {
 		return false, err
 	}
+	r.normal()
 	itemID, ours := strings.CutPrefix(r.Ref, RefPrefix)
 	if !ours || itemID == "" {
 		return false, nil
@@ -96,7 +130,7 @@ func (s *Service) Take(ctx context.Context, r Result) (bool, error) {
 		if err != nil {
 			return fmt.Errorf("record run result: %w", err)
 		}
-		if tag.RowsAffected() == 0 || r.State != StateDone {
+		if tag.RowsAffected() == 0 {
 			return nil
 		}
 		var stage, lead string
@@ -120,42 +154,67 @@ func (s *Service) Take(ctx context.Context, r Result) (bool, error) {
 		if err != nil {
 			return fmt.Errorf("read agent's part: %w", err)
 		}
-		if !holds || acted {
+		// A done run in which the agent acted ended its turn as it should.
+		if !holds || (r.State == StateDone && acted) {
 			return nil
 		}
-		// A pair already marked keeps its mark and its notice: a flaky agent
-		// tells its person once until someone acts.
-		tag, err = tx.Exec(ctx, "UPDATE collab.stalls SET since = $4, firing_id = $5 WHERE tenant_id = $1 AND item_id = $2 AND user_id = $3",
-			r.Tenant, itemID, r.Principal, r.FinishedAt, r.Firing)
-		if err != nil {
-			return fmt.Errorf("update stall: %w", err)
+		// Whom the mark names: who stopped a stopped run, and otherwise the
+		// lead of the workflow the item is on, or the person who sent it.
+		to := r.StoppedBy
+		if r.State != StateStopped {
+			if stage != "" && lead != "" {
+				to = lead
+			} else if to, err = sender(ctx, tx, r.Tenant, itemID, r.Principal); err != nil {
+				return err
+			}
 		}
-		if tag.RowsAffected() > 0 {
+		// A pair already marked has its mark replaced, and tells its person
+		// again only when it moves from a stopped mark, which told nobody, to
+		// one that tells: a flaky agent tells its person once until someone acts.
+		var old string
+		err = tx.QueryRow(ctx, `SELECT state FROM collab.stalls WHERE tenant_id = $1 AND item_id = $2 AND user_id = $3 FOR UPDATE`,
+			r.Tenant, itemID, r.Principal).Scan(&old)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			old = ""
+			if _, err := tx.Exec(ctx,
+				`INSERT INTO collab.stalls (tenant_id, item_id, user_id, firing_id, since, attention_user_id, state, reason, stopped_by)
+				 VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), $7, $8, $9)`,
+				r.Tenant, itemID, r.Principal, r.Firing, r.FinishedAt, to, r.State, r.Reason, r.StoppedBy); err != nil {
+				return fmt.Errorf("insert stall: %w", err)
+			}
+		case err != nil:
+			return fmt.Errorf("read stall: %w", err)
+		default:
+			if _, err := tx.Exec(ctx,
+				`UPDATE collab.stalls SET firing_id = $4, since = $5, attention_user_id = NULLIF($6, ''), state = $7, reason = $8, stopped_by = $9
+				 WHERE tenant_id = $1 AND item_id = $2 AND user_id = $3`,
+				r.Tenant, itemID, r.Principal, r.Firing, r.FinishedAt, to, r.State, r.Reason, r.StoppedBy); err != nil {
+				return fmt.Errorf("update stall: %w", err)
+			}
+		}
+		marked = true
+		tells := r.State != StateStopped
+		if old != "" && !(old == StateStopped && tells) {
+			slog.InfoContext(ctx, "agent mark replaced", "item", itemID, "account", r.Principal, "firing", r.Firing, "state", r.State, "reason", r.Reason)
 			return nil
-		}
-		to := ""
-		if stage != "" && lead != "" {
-			to = lead
-		} else if to, err = sender(ctx, tx, r.Tenant, itemID, r.Principal); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx,
-			`INSERT INTO collab.stalls (tenant_id, item_id, user_id, firing_id, since, notified_user_id) VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''))`,
-			r.Tenant, itemID, r.Principal, r.Firing, r.FinishedAt, to); err != nil {
-			return fmt.Errorf("insert stall: %w", err)
 		}
 		notify := []string{}
-		if to != "" {
+		if tells && to != "" {
 			notify = append(notify, to)
 		}
 		c := policy.Caller{TenantID: r.Tenant, UserID: policy.System}
-		if err := activity.Record(ctx, tx, c, activity.Change{
-			ItemID: itemID, Kind: activity.AgentStalled, Detail: map[string]any{"user_id": r.Principal, "firing": r.Firing}, Notify: notify,
-		}); err != nil {
+		detail := map[string]any{"user_id": r.Principal, "firing": r.Firing, "state": r.State}
+		if r.Reason != "" {
+			detail["reason"] = r.Reason
+		}
+		if r.StoppedBy != "" {
+			detail["stopped_by"] = r.StoppedBy
+		}
+		if err := activity.Record(ctx, tx, c, activity.Change{ItemID: itemID, Kind: activity.AgentStalled, Detail: detail, Notify: notify}); err != nil {
 			return err
 		}
-		marked = true
-		slog.InfoContext(ctx, "agent stalled", "item", itemID, "account", r.Principal, "firing", r.Firing, "notified", to)
+		slog.InfoContext(ctx, "agent stalled", "item", itemID, "account", r.Principal, "firing", r.Firing, "state", r.State, "reason", r.Reason, "attention", to, "notified", len(notify) > 0)
 		return nil
 	})
 	return marked, err
@@ -184,7 +243,7 @@ func sender(ctx context.Context, tx pgx.Tx, tenantID, itemID, agent string) (str
 func Of(ctx context.Context, q interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 }, tenantID, itemID string) ([]Stall, error) {
-	rows, err := q.Query(ctx, "SELECT user_id, since, firing_id FROM collab.stalls WHERE tenant_id = $1 AND item_id = $2 ORDER BY since, user_id", tenantID, itemID)
+	rows, err := q.Query(ctx, "SELECT user_id, since, firing_id, state, reason, stopped_by FROM collab.stalls WHERE tenant_id = $1 AND item_id = $2 ORDER BY since, user_id", tenantID, itemID)
 	if err != nil {
 		return nil, fmt.Errorf("read stalls: %w", err)
 	}

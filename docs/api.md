@@ -41,7 +41,7 @@ Users see these as "tasks".
 | --- | --- |
 | `POST /v1/work-items` | Create an item owned by the caller. With `send`, also send it. With `work_group_id`, put it on a work group the caller is on, and with `unowned: true` leave it there for any member to claim. `type`, `fields` and `subject_ref` make it a module's [typed item](types.md) |
 | `GET /v1/work-items` | Items the caller can see. Filters: `view` (`owned`, `sent`, `collaborating`, `work_group` with `work_group`, `reports`, `claimable`, `asked`: items with a question open to the caller, `stalled`: items with an agent teammate stalled on them whose notice went to the caller), `status` (`todo`, `doing`, `done`, `cancelled`, or `open` for the first two), `q` (title contains), `due_from`, `due_before`, `type`, `module`, `subject` |
-| `GET /v1/work-items/{id}` | One item, plus `can` (what the caller may do), `moves` (a typed item's transitions the caller may take now), `pending_offers`, `working` (agents expected to act on it now), `mention` (the latest comment that named the caller), `stalled` (agent teammates whose run ended without acting on it: see [Stalled agents](workflows.md#stalled-agents)) and, on a work group with a workflow, `workflow` |
+| `GET /v1/work-items/{id}` | One item, plus `can` (what the caller may do), `moves` (a typed item's transitions the caller may take now), `pending_offers`, `working` (agents expected to act on it now), `mention` (the latest comment that named the caller), `stalled` (agent teammates whose run ended with them still holding it, each with its `state`, `reason` and `stopped_by`: see [When an agent's run ends](workflows.md#when-an-agents-run-ends)) and, on a work group with a workflow, `workflow` |
 | `PATCH /v1/work-items/{id}` | Change `title`, `description`, `priority`, `status`, `due_at` (null clears it) or `fields` (merged; null clears a key). Needs `version` |
 | `GET /v1/types` | The [item types](types.md) in the caller's tenant, `collab.task` first, so a client can draw any item's fields |
 | `DELETE /v1/work-items/{id}` | Soft delete, for any owner, or the creator of an unowned work group item |
@@ -51,6 +51,7 @@ Users see these as "tasks".
 | `PUT /v1/work-items/{id}/work-group` | Put an item the caller owns on a work group, or take it off with `work_group_id: ""` |
 | `DELETE /v1/work-items/{id}/owners/me` | Stop being an owner. The last owner can't (`409 last_owner`) |
 | `PUT`, `DELETE /v1/work-items/{id}/collaborators/{user}` | Add or remove a collaborator |
+| `POST /v1/work-items/{id}/resume` | Wake the agent account holding the item, `{agent}`, with no comment: `204`, or `409 not_held`. See [Resume](workflows.md#resume) |
 | `GET`, `POST /v1/work-items/{id}/comments` | Read comments, oldest first, or add one: `{body, mentions?}`. `mentions` are user IDs to tell, who must be able to read the item |
 | `POST /v1/work-items/{id}/links` | Add a link: `{url, title?, kind?}`, with `url` https and at most 20 per item. `kind` is `pull_request`, `commit`, `build`, `document` or `other`, guessed from the URL when left out |
 | `DELETE /v1/work-items/{id}/links/{link}` | Remove a link |
@@ -165,7 +166,7 @@ These need a tenant admin, or a member holding `work:admin` from `auth-server`.
 | --- | --- |
 | `GET /v1/module` | The manifest: `id: collab`, `api_version: 1`, `action_prefix: work`, `features`, and `trigger_events`, the event kinds automations can fire on |
 | `GET /internal/v1/attention?tenant=&user=&since=` | Counts for `t10-notify`'s digest, such as offers to answer, items overdue and `agents_stalled`, with no titles or names. Only `t10-notify`'s service token may call it |
-| `POST /v1/runs` | How a run about one of collab's items ended, `{firing, ref, principal, tenant, state, started_at, finished_at}`, from t10-automations' service token only. See [Stalled agents](workflows.md#stalled-agents) |
+| `POST /v1/runs` | How a run about one of collab's items ended, `{firing, ref, principal, tenant, state, reason, stopped_by, started_at, finished_at}`, from t10-automations' service token only. See [When an agent's run ends](workflows.md#when-an-agents-run-ends) |
 | `PUT /internal/v1/types/{type}` | A module declares an [item type](types.md). Only the owning module's service token, `t10-<module>`, may call it |
 | `PUT`, `DELETE /internal/v1/types/{type}/tenants/{tenant}` | The owning module tailors a type for one tenant, or puts it back on the default. See [tenant versions](types.md#tenant-versions) |
 | `GET /internal/v1/events?module=&after=&limit=` | The events about a module's [typed items](types.md#telling-the-owning-module), from every tenant, for that module's service token only |

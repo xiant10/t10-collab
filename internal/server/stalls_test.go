@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -19,6 +20,26 @@ func (h *harness) runResult(token, firing, item, principal, state string, starte
 		"state": state, "started_at": started, "finished_at": time.Now(),
 	})
 	return got
+}
+
+// runEnded posts a result with its reason and who stopped it.
+func (h *harness) runEnded(firing, item, principal, state, reason, stoppedBy string, started time.Time) int {
+	h.t.Helper()
+	got, _ := h.request(automationsService, "POST", "/v1/runs", map[string]any{
+		"firing": firing, "ref": "collab:work_item:" + item, "principal": principal, "tenant": acme,
+		"state": state, "reason": reason, "stopped_by": stoppedBy, "started_at": started, "finished_at": time.Now(),
+	})
+	return got
+}
+
+// marks returns the item's marks as the item read shows them.
+func (h *harness) marks(reader, item string) []map[string]any {
+	h.t.Helper()
+	out := []map[string]any{}
+	for _, s := range h.want(reader, "GET", "/v1/work-items/"+item, nil, http.StatusOK)["stalled"].([]any) {
+		out = append(out, s.(map[string]any))
+	}
+	return out
 }
 
 func (h *harness) stalled(reader, item string) []string {
@@ -112,9 +133,10 @@ func TestARunThatEndsWithoutActingTellsTheLead(t *testing.T) {
 	// The ops view carries the mark, as IDs.
 	got, body := h.audit(opsKey, opsKey, "/audit/work-items/"+item)
 	var facts struct {
-		Stalled []struct{ Agent, Firing, Notified string } `json:"stalled"`
+		Stalled []struct{ Agent, Firing, Attention, State, Reason string } `json:"stalled"`
 	}
-	if err := json.Unmarshal(body, &facts); got != http.StatusOK || err != nil || len(facts.Stalled) != 1 || facts.Stalled[0].Agent != "acc_lead" || facts.Stalled[0].Notified != "carol" {
+	if err := json.Unmarshal(body, &facts); got != http.StatusOK || err != nil || len(facts.Stalled) != 1 || facts.Stalled[0].Agent != "acc_lead" ||
+		facts.Stalled[0].Attention != "carol" || facts.Stalled[0].State != "done" {
 		t.Errorf("audit = %d %s", got, body)
 	}
 
@@ -140,21 +162,187 @@ func TestARunThatActedMarksNothing(t *testing.T) {
 	}
 }
 
-func TestFailedSkippedAndStoppedRunsMarkNothing(t *testing.T) {
+func TestFailedAndSkippedRunsMarkTheAgentAndTellTheLead(t *testing.T) {
+	h := newHarness(t)
+	list, mcp := h.deliveryTeam(3)
+	item := h.started(list)
+	start := time.Now().Add(-time.Minute)
+	// The agent acted during the run, and the run failed anyway: it's marked.
+	if r := call(t, mcp, "teammate:acc_lead", "work_comment", map[string]any{"id": item, "body": "Starting"}); r.failed {
+		t.Fatal(r.text)
+	}
+	if got := h.runEnded("fir_1", item, "acc_lead", "failed", "time_limit", "", start); got != http.StatusNoContent {
+		t.Fatalf("result = %d", got)
+	}
+	m := h.marks("carol", item)
+	if len(m) != 1 || m[0]["user_id"] != "acc_lead" || m[0]["state"] != "failed" || m[0]["reason"] != "time_limit" || m[0]["stopped_by"] != "" {
+		t.Fatalf("marks = %v", m)
+	}
+	if n := h.stallNotices("carol"); n != 1 {
+		t.Errorf("carol's notices = %d, want 1", n)
+	}
+	// A skipped run replaces the mark, and doesn't tell carol again.
+	h.runEnded("fir_2", item, "acc_lead", "skipped", "daily_limit", "", start)
+	if m := h.marks("carol", item); len(m) != 1 || m[0]["state"] != "skipped" || m[0]["reason"] != "daily_limit" || m[0]["firing"] != "fir_2" {
+		t.Errorf("marks after a skip = %v", m)
+	}
+	if n := h.stallNotices("carol"); n != 1 {
+		t.Errorf("carol's notices after a skip = %d, want 1", n)
+	}
+	// The notice names the state and the reason.
+	for _, each := range h.want("carol", "GET", "/v1/notifications", nil, http.StatusOK)["notifications"].([]any) {
+		event := each.(map[string]any)["event"].(map[string]any)
+		if event["kind"] != "work.agent_stalled" {
+			continue
+		}
+		if d := event["detail"].(map[string]any); d["state"] != "failed" || d["reason"] != "time_limit" {
+			t.Errorf("notice detail = %v", d)
+		}
+	}
+	if n := h.agentsStalled("carol"); n != 1 {
+		t.Errorf("carol's agents_stalled = %v, want 1", n)
+	}
+}
+
+func TestAnUnknownReasonIsKeptAsError(t *testing.T) {
 	h := newHarness(t)
 	list, _ := h.deliveryTeam(3)
 	item := h.started(list)
+	h.runEnded("fir_1", item, "acc_lead", "failed", "disk_on_fire", "", time.Now().Add(-time.Minute))
+	if m := h.marks("carol", item); len(m) != 1 || m[0]["reason"] != "error" {
+		t.Errorf("marks = %v", m)
+	}
+	// A reason on a done run, or who stopped one that wasn't stopped, is dropped.
+	other := h.started(list)
+	h.runEnded("fir_2", other, "acc_lead", "done", "daily_limit", "bob", time.Now().Add(-time.Minute))
+	if m := h.marks("carol", other); len(m) != 1 || m[0]["reason"] != "" || m[0]["stopped_by"] != "" || m[0]["state"] != "done" {
+		t.Errorf("marks on a done run = %v", m)
+	}
+}
+
+func TestAStoppedRunNamesWhoStoppedItAndTellsNobody(t *testing.T) {
+	h := newHarness(t)
+	list, _ := h.deliveryTeam(3)
+	h.want("carol", "PUT", "/v1/work-groups/"+list+"/members/bob", map[string]any{"role": "member"}, http.StatusNoContent)
+	item := h.started(list)
 	start := time.Now().Add(-time.Minute)
-	for i, state := range []string{"failed", "skipped", "stopped"} {
-		if got := h.runResult(automationsService, "fir_"+string(rune('a'+i)), item, "acc_lead", state, start); got != http.StatusNoContent {
-			t.Fatalf("%s: %d", state, got)
+	if got := h.runEnded("fir_1", item, "acc_lead", "stopped", "", "bob", start); got != http.StatusNoContent {
+		t.Fatalf("result = %d", got)
+	}
+	if m := h.marks("carol", item); len(m) != 1 || m[0]["state"] != "stopped" || m[0]["stopped_by"] != "bob" {
+		t.Fatalf("marks = %v", m)
+	}
+	if n := h.stallNotices("carol") + h.stallNotices("bob"); n != 0 {
+		t.Errorf("notices = %d, want none", n)
+	}
+	// It's bob's to follow up, not the lead's.
+	if n := h.agentsStalled("bob"); n != 1 {
+		t.Errorf("bob's agents_stalled = %v, want 1", n)
+	}
+	if n := h.agentsStalled("carol"); n != 0 {
+		t.Errorf("carol's agents_stalled = %v, want 0", n)
+	}
+	page := h.want("bob", "GET", "/v1/work-items?view=stalled", nil, http.StatusOK)["items"].([]any)
+	if len(page) != 1 || page[0].(map[string]any)["id"] != item {
+		t.Errorf("bob's stalled view = %v", page)
+	}
+	// The agent's next run fails before anyone acts: the lead is told, once.
+	h.runEnded("fir_2", item, "acc_lead", "failed", "no_answer", "", start)
+	if m := h.marks("carol", item); len(m) != 1 || m[0]["state"] != "failed" || m[0]["stopped_by"] != "" {
+		t.Errorf("marks = %v", m)
+	}
+	if n := h.stallNotices("carol"); n != 1 {
+		t.Errorf("carol's notices = %d, want 1", n)
+	}
+	h.runEnded("fir_3", item, "acc_lead", "failed", "no_answer", "", start)
+	if n := h.stallNotices("carol"); n != 1 {
+		t.Errorf("carol's notices after a repeat = %d, want 1", n)
+	}
+	// A stopper's ID that isn't one is refused.
+	if got := h.runEnded("fir_4", item, "acc_lead", "stopped", "", "not an id!", start); got != http.StatusBadRequest {
+		t.Errorf("bad stopped_by = %d", got)
+	}
+}
+
+func TestAResultFromBeforeReasonsStillMarks(t *testing.T) {
+	h := newHarness(t)
+	list, _ := h.deliveryTeam(3)
+	item := h.started(list)
+	// runResult sends no reason or stopped_by, as t10-automations did before.
+	if got := h.runResult(automationsService, "fir_1", item, "acc_lead", "done", time.Now().Add(-time.Minute)); got != http.StatusNoContent {
+		t.Fatalf("result = %d", got)
+	}
+	if m := h.marks("carol", item); len(m) != 1 || m[0]["state"] != "done" || m[0]["reason"] != "" {
+		t.Errorf("marks = %v", m)
+	}
+}
+
+func TestResumeWakesOnlyTheAgentHoldingTheItem(t *testing.T) {
+	h := newHarness(t)
+	list, mcp := h.deliveryTeam(3)
+	h.want("carol", "PUT", "/v1/work-groups/"+list+"/members/bob", map[string]any{"role": "member"}, http.StatusNoContent)
+	item := h.started(list)
+	// acc_close collaborates on it, so it would hear of a comment.
+	h.want("carol", "PUT", "/v1/work-items/"+item+"/collaborators/acc_close", nil, http.StatusNoContent)
+	h.runEnded("fir_1", item, "acc_lead", "stopped", "", "bob", time.Now().Add(-time.Minute))
+	before := brief(t, mcp, "acc_lead", item)["comments"]
+	h.clearOutbox()
+
+	h.want("bob", "POST", "/v1/work-items/"+item+"/resume", map[string]any{"agent": "acc_lead"}, http.StatusNoContent)
+	if m := h.marks("carol", item); len(m) != 0 {
+		t.Errorf("marks after a resume = %v", m)
+	}
+	rows := h.outbox()
+	if len(rows) != 1 || rows[0].kind != "work.resumed" || rows[0].forUser != "acc_lead" || rows[0].actor != "bob" || rows[0].hops != 0 {
+		t.Errorf("outbox = %+v", rows)
+	}
+	// No person is told, and the history has it.
+	if n := len(h.want("carol", "GET", "/v1/notifications", nil, http.StatusOK)["notifications"].([]any)); n != 0 {
+		t.Errorf("carol's notifications = %d", n)
+	}
+	found := false
+	for _, e := range h.want("carol", "GET", "/v1/work-items/"+item+"/events", nil, http.StatusOK)["events"].([]any) {
+		event := e.(map[string]any)
+		if event["kind"] == "agent.resumed" && event["actor_user_id"] == "bob" && event["detail"].(map[string]any)["user_id"] == "acc_lead" {
+			found = true
 		}
 	}
-	if got := h.stalled("carol", item); len(got) != 0 {
-		t.Errorf("stalled = %v, want none", got)
+	if !found {
+		t.Error("the history has no agent.resumed")
 	}
-	if n := h.stallNotices("carol"); n != 0 {
-		t.Errorf("notices = %d, want none", n)
+	// The brief is as it was: the resume isn't a comment.
+	if after := brief(t, mcp, "acc_lead", item)["comments"]; !reflect.DeepEqual(after, before) {
+		t.Errorf("comments in the brief: %v, then %v", before, after)
+	}
+}
+
+func TestResumeRefusals(t *testing.T) {
+	h := newHarness(t)
+	list, mcp := h.deliveryTeam(3)
+	item := h.started(list)
+	// acc_lead passes it to Review: it no longer holds it.
+	mustAdvance(t, mcp, "acc_lead", item, "pass", "Built", built)
+	h.wantError("carol", "POST", "/v1/work-items/"+item+"/resume", map[string]any{"agent": "acc_lead"}, http.StatusConflict, "not_held")
+	h.wantError("carol", "POST", "/v1/work-items/"+item+"/resume", map[string]any{"agent": "bob"}, http.StatusBadRequest, "invalid_request")
+	h.wantError("ada", "POST", "/v1/work-items/"+item+"/resume", map[string]any{"agent": "acc_close"}, http.StatusNotFound, "not_found")
+	h.wantError("acc_test", "POST", "/v1/work-items/"+item+"/resume", map[string]any{"agent": "acc_close"}, http.StatusForbidden, "forbidden")
+	h.want("carol", "POST", "/v1/work-items/"+item+"/resume", map[string]any{"agent": "acc_close"}, http.StatusNoContent)
+}
+
+func TestResumeResetsTheHopCount(t *testing.T) {
+	h := newHarness(t)
+	list, mcp := h.deliveryTeam(3)
+	item := h.started(list)
+	// Two agent comments in two runs make two hops.
+	for _, agent := range []string{"acc_lead", "acc_close"} {
+		if r := call(t, mcp, "teammate:"+agent, "work_comment", map[string]any{"id": item, "body": "Hmm"}); r.failed {
+			t.Fatal(r.text)
+		}
+	}
+	h.clearOutbox()
+	h.want("carol", "POST", "/v1/work-items/"+item+"/resume", map[string]any{"agent": "acc_lead"}, http.StatusNoContent)
+	if rows := h.outbox(); len(rows) != 1 || rows[0].hops != 0 {
+		t.Errorf("outbox = %+v", rows)
 	}
 }
 

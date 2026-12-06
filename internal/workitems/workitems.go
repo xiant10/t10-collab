@@ -75,6 +75,9 @@ var (
 	ErrAlreadyOwned = errors.New("item already has an owner")
 	// ErrClosed means a done or cancelled item can't be claimed.
 	ErrClosed = errors.New("item is closed")
+	// ErrNotHeld means the agent account a person resumes neither owns the
+	// item nor has an offer pending on it.
+	ErrNotHeld = errors.New("that agent doesn't hold the item")
 	// ErrWorkGroupArchived means an archived work group takes no new items.
 	ErrWorkGroupArchived = errors.New("work group is archived")
 	// ErrNotForType means the item's type doesn't allow this, such as a work group or
@@ -732,7 +735,7 @@ func (s *Service) List(ctx context.Context, c policy.Caller, f Filter) ([]Item, 
 		   AND EXISTS (SELECT 1 FROM collab.work_groups l WHERE l.tenant_id = i.tenant_id AND l.id = i.work_group_id AND l.archived_at IS NULL)
 		   AND NOT EXISTS (SELECT 1 FROM collab.work_item_owners o WHERE o.tenant_id = i.tenant_id AND o.item_id = i.id)`
 	case ViewStalled:
-		view = "AND EXISTS (SELECT 1 FROM collab.stalls v WHERE v.tenant_id = i.tenant_id AND v.item_id = i.id AND v.notified_user_id = $2)"
+		view = "AND EXISTS (SELECT 1 FROM collab.stalls v WHERE v.tenant_id = i.tenant_id AND v.item_id = i.id AND v.attention_user_id = $2)"
 	case ViewAsked:
 		view = "AND EXISTS (SELECT 1 FROM collab.questions v WHERE v.tenant_id = i.tenant_id AND v.item_id = i.id AND v.to_user_id = $2 AND v.state = 'open')"
 	default:
@@ -1288,6 +1291,44 @@ func (s *Service) AddComment(ctx context.Context, c policy.Caller, id, body stri
 		return Comment{}, err
 	}
 	return comment, nil
+}
+
+// Resume wakes the agent account holding an item, for a person who can read
+// it: it records agent.resumed, which clears the item's marks, resets its agent
+// hop count as any person's act does, and wakes only that agent with
+// work.resumed. It carries no text, so the agent's brief is as it was. An agent
+// account can't resume another (policy.ErrForbidden), so agents can't keep one
+// another going.
+func (s *Service) Resume(ctx context.Context, c policy.Caller, id, agent string) error {
+	if people.IsAgentID(c.UserID) {
+		return policy.ErrForbidden
+	}
+	if !people.IsAgentID(agent) || !people.ValidID(agent) {
+		return ErrInvalid
+	}
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		item, _, err := Lock(ctx, tx, c, id)
+		if err != nil {
+			return err
+		}
+		if item.Closed() {
+			return ErrClosed
+		}
+		var holds bool
+		err = tx.QueryRow(ctx,
+			`SELECT EXISTS (SELECT 1 FROM collab.work_item_owners WHERE tenant_id = $1 AND item_id = $2 AND user_id = $3)
+			     OR EXISTS (SELECT 1 FROM collab.offers WHERE tenant_id = $1 AND item_id = $2 AND to_user_id = $3 AND state = 'pending')`,
+			c.TenantID, id, agent).Scan(&holds)
+		if err != nil {
+			return fmt.Errorf("read agent's hold: %w", err)
+		}
+		if !holds {
+			return ErrNotHeld
+		}
+		return activity.Record(ctx, tx, c, activity.Change{
+			ItemID: id, Kind: activity.AgentResumed, Detail: map[string]any{"user_id": agent}, Notify: []string{agent},
+		})
+	})
 }
 
 // Working is an agent account that was told about an item and hasn't acted on
