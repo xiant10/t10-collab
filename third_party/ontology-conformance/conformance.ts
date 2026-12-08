@@ -715,6 +715,19 @@ export async function runSuite(base: string, config: Config, log: (line: string)
 		must(JSON.stringify(withToken) === JSON.stringify(anonymous), "the list with an agent's token differs from the one with no token");
 	});
 
+	// A simulated run (openspec change improve-agent-setup) forwards a tool only when its listing
+	// says readOnlyHint, so a generated tool that writes must never claim it.
+	await check("generated tools that read say so, and tools that write don't", async () => {
+		const reads = new Set(["search", "get", "describe", "links", "activity"]);
+		const generated = new Set(generatedNames());
+		for (const t of await listTools()) {
+			if (!generated.has(t.name)) continue;
+			const role = t.name.slice(prefix.length + 1);
+			const hint = t.annotations?.readOnlyHint === true;
+			must(hint === reads.has(role), `${t.name} has readOnlyHint ${hint}, and a ${role} tool ${reads.has(role) ? "only reads" : "can write"}`);
+		}
+	});
+
 	await check("generated tools name their module and role in _meta, and no other tool does", async () => {
 		const listed = await listTools();
 		const generated = new Set(generatedNames());
@@ -1279,6 +1292,7 @@ const breaks: Record<string, string> = {
 	"count-by": "count_by counts add up to the total",
 	"closed-status": "activity reports how drafts ended",
 	"tool-meta": "generated tools name their module and role in _meta",
+	"read-only": "generated tools that read say so, and tools that write don't",
 	"group-stop": "a group confirm answers every draft",
 	"batch-partial": "a batch is one group, and a refused batch stores nothing",
 	"named-ignored": "named searches run as declared",

@@ -41,7 +41,7 @@ var breaks = []string{"scope", "paging", "hidden", "unknown-type", "resolve", "d
 	"tool-details", "tool-leak",
 	"transition-open", "transition-to", "transition-agent", "transition-label", "label-effect", "partial",
 	"filter-ops", "count-by", "closed-status", "tool-meta", "group-stop", "batch-partial",
-	"named-ignored", "check-applies"}
+	"named-ignored", "check-applies", "read-only"}
 
 type order struct {
 	ID, Building, State, Summary string
@@ -443,6 +443,12 @@ func tools(reg *ontology.Registry[ledgermod.Caller], rule string) http.Handler {
 				if rule != "tool-meta" {
 					entry["_meta"] = t.Meta
 				}
+				// As t10-modkit/module lists them: a tool that only needs the read action says so.
+				readOnly := strings.HasSuffix(t.Action, ":read")
+				if rule == "read-only" && strings.HasSuffix(t.Name, "_propose") {
+					readOnly = true
+				}
+				entry["annotations"] = map[string]any{"readOnlyHint": readOnly}
 				listed = append(listed, entry)
 			}
 			reply(w, 200, map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": map[string]any{"tools": listed}})

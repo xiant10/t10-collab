@@ -516,7 +516,10 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 		tools := s.tools()
 		listed := make([]map[string]any, len(tools))
 		for i, t := range tools {
-			listed[i] = map[string]any{"name": t.name, "description": t.description, "inputSchema": t.schema}
+			// A tool that needs only the read action changes nothing; a simulated run
+			// (ai-gateway-tools, under a sim token) forwards only these.
+			listed[i] = map[string]any{"name": t.name, "description": t.description, "inputSchema": t.schema,
+				"annotations": map[string]any{"readOnlyHint": t.action == policy.ActionRead}}
 			if len(t.meta) > 0 {
 				listed[i]["_meta"] = t.meta
 			}
