@@ -11,7 +11,7 @@ workloads:
       - {kind: work_items, route: /audit/work-items, key: AUDIT_OPS_KEY}
     depends_on: [auth-server, postgres]
     profiles: [light, standard, full]
-    settings: [DATABASE_URL, AUTH_ISSUER, AUTH_URL, AUTH_CLIENT_SECRET, AUTOMATIONS_URL, AUDIT_OPS_KEY]
+    settings: [DATABASE_URL, AUTH_ISSUER, AUTH_URL, AUTH_CLIENT_SECRET, AUTOMATIONS_URL, AUDIT_OPS_KEY, GROUP_READERS]
     playbooks: [agent-work-stuck]
     notes:
       - "A tool call that carried its turn's traceparent logs under the turn's ID as trace_id, so a search for a turn_id finds collab's lines."

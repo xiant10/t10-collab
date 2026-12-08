@@ -214,6 +214,41 @@ paths:
       responses:
         "204": {description: Back on the default, or it already was}
         default: {$ref: "#/components/responses/Error"}
+  /internal/v1/groups/members/{principal}:
+    get:
+      summary: The work groups a principal is in, for the module contract's groups feature
+      description: >-
+        Only the service tokens listed in GROUP_READERS can call this. Every work group the person or agent account
+        is an active member of now, with their role; members a work group takes from its linked org unit count, and
+        archived work groups don't. Read live, never cached.
+      operationId: groupsOfMember
+      parameters:
+        - {name: principal, in: path, required: true, schema: {type: string}}
+        - {name: tenant, in: query, required: true, schema: {type: string}}
+      responses:
+        "200":
+          description: The principal's work groups
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Groups"}
+        default: {$ref: "#/components/responses/Error"}
+  /internal/v1/groups/of:
+    get:
+      summary: The work groups a record belongs to, for the module contract's groups feature
+      description: >-
+        Only the service tokens listed in GROUP_READERS can call this. A work item's work group, or a work group
+        itself; empty for any other reference, a deleted item or an archived work group.
+      operationId: groupsOfRecord
+      parameters:
+        - {name: tenant, in: query, required: true, schema: {type: string}}
+        - {name: ref, in: query, required: true, schema: {type: string}}
+      responses:
+        "200":
+          description: The record's work groups
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Groups"}
+        default: {$ref: "#/components/responses/Error"}
   /internal/v1/events:
     get:
       summary: The events about one module's typed items, for that module
@@ -1437,6 +1472,17 @@ components:
               error: {$ref: "#/components/schemas/ErrorCode"}
               message: {type: string}
   schemas:
+    Groups:
+      type: object
+      properties:
+        groups:
+          type: array
+          items:
+            type: object
+            properties:
+              ref: {type: string, description: "collab:work_group:<id>"}
+              name: {type: string}
+              role: {type: string, enum: [owner, member], description: "Only in an answer about a principal"}
     Intake:
       type: object
       properties:

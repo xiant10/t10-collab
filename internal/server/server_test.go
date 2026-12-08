@@ -40,7 +40,7 @@ func (tokens) Verify(_ context.Context, raw string) (*verifier.Identity, error) 
 		return &verifier.Identity{ServiceID: "svc_other"}, nil
 	case "notify":
 		return &verifier.Identity{ServiceID: "svc_" + notifyService}, nil
-	case "t10-sales", "t10-property", automationsService:
+	case "t10-sales", "t10-property", "t10-memory", automationsService:
 		return &verifier.Identity{ServiceID: "svc_" + raw}, nil
 	case "platform-admin":
 		return &verifier.Identity{UserID: "usr_root"}, nil
@@ -186,7 +186,7 @@ func newHarness(t *testing.T) *harness {
 	s := New(Deps{
 		Pool: pool, Verifier: tokens{}, Org: o, Items: items,
 		Offers: offers.NewService(pool, o, items), WorkGroups: workgroups.NewService(pool, o), Activity: activity.NewService(pool),
-		Types: types.NewStore(pool),
+		Types: types.NewStore(pool), GroupReaders: []string{"t10-memory"},
 	})
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)

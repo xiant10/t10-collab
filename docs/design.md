@@ -231,7 +231,7 @@ Every route needs a bearer token and every work group read is paginated. [`opena
 | People | `GET /v1/people?q=&unit=`, `GET /v1/units` |
 | Notifications | `GET /v1/notifications?after=`, `POST /v1/notifications/read` |
 | Settings and admin | `GET /v1/settings`, `PUT /v1/admin/settings`; departures queue under `/v1/admin/departures`; `GET`, `PUT /v1/admin/agents/{user}/intake`; `GET /v1/admin/intake-work-groups` |
-| Module | `GET /v1/module` (manifest), `GET /internal/v1/attention` (service token only) |
+| Module | `GET /v1/module` (manifest), `GET /internal/v1/attention` (service token only), and the groups feature, `GET /internal/v1/groups/members/{principal}` and `GET /internal/v1/groups/of`, for the services in `GROUP_READERS`, such as t10-memory scoping team memory |
 | Ontology | The contract's routes: `/v1/ontology`, `/v1/objects/…`, `/v1/actions/…`, `/v1/undo/{id}`, `/v1/done`, `/v1/proposals…`. See [ontology.md](ontology.md) |
 | Agents | `POST /mcp`: the generated `work_describe`, `work_search`, `work_get`, `work_propose`, `work_act`, with `work_people` and `work_history`; and for agent teammates only `work_brief`, `work_workflow`, `work_ask`, `work_answer`, `work_create`, `work_update`, `work_comment`, `work_link`, `work_send`, `work_advance`, `work_transition`, `work_accept`, `work_decline`, `work_claim` |
 

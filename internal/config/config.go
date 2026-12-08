@@ -4,6 +4,8 @@ package config
 import (
 	"errors"
 	"strings"
+
+	"github.com/xiant10/t10-modkit/groups"
 )
 
 // Config is the validated service configuration.
@@ -25,6 +27,10 @@ type Config struct {
 	// AuditOpsKey is the t10-ops add-on's key for /audit/work-items/{id}.
 	// Empty, the route answers 404.
 	AuditOpsKey string
+	// GroupReaders are the services that may read who is in which work group, for
+	// the module contract's groups feature: GROUP_READERS, comma separated, such
+	// as t10-memory. Empty, nobody may.
+	GroupReaders []string
 }
 
 // Load reads and validates the configuration through getenv.
@@ -39,6 +45,7 @@ func Load(getenv func(string) string) (Config, error) {
 		OTLPEndpoint:   getenv("OTEL_EXPORTER_OTLP_ENDPOINT"),
 		AutomationsURL: strings.TrimRight(getenv("AUTOMATIONS_URL"), "/"),
 		AuditOpsKey:    getenv("AUDIT_OPS_KEY"),
+		GroupReaders:   groups.ParseReaders(getenv("GROUP_READERS")),
 	}
 	if cfg.ListenAddr == "" {
 		cfg.ListenAddr = ":8082"

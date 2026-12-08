@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/xiant10/t10-modkit/groups"
 	"gopkg.in/yaml.v3"
 )
 
@@ -49,6 +50,8 @@ func TestOpenAPIMatchesTheRoutes(t *testing.T) {
 	routes["POST "+mcpRoute] = true
 	routes["GET "+auditItemRoute] = true
 	routes["POST "+runsRoute] = true
+	routes["GET "+groups.MembersRoute] = true
+	routes["GET "+groups.OfRoute] = true
 	routes["POST /docs/mcp"] = true
 	for _, rt := range New(Deps{}).ontology.Registry().Routes() {
 		routes[rt.Pattern] = true

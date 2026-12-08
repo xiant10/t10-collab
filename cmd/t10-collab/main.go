@@ -90,7 +90,7 @@ func run() error {
 	api := server.New(server.Deps{
 		Pool: pool, Verifier: tokens, Org: org, Admins: roles.New(cfg.AuthURL, org.ServiceToken, org), Items: items, Types: types.NewStore(pool),
 		Offers: offers.NewService(pool, org, items), WorkGroups: workgroups.NewService(pool, org), Activity: activity.NewService(pool),
-		Docs: docs, AuditOpsKey: cfg.AuditOpsKey,
+		Docs: docs, AuditOpsKey: cfg.AuditOpsKey, GroupReaders: cfg.GroupReaders,
 	})
 	go sweep.New(pool, org).Run(ctx)
 	go events.New(pool, cfg.AutomationsURL, org.ServiceToken).Run(ctx)

@@ -20,7 +20,7 @@ The reference for calling `t10-collab`: people's routes, admin routes, the agent
 | The t10-ops add-on | `GET /audit/work-items/{id}` | The deployment's `AUDIT_OPS_KEY` |
 | A coding agent reading these docs | `POST /docs/mcp` | None. It serves the docs for people building on t10, as the workspace's [docs contract](../../contracts/docs/README.md) describes |
 
-Every route except `/mcp`, `/internal/v1/attention`, `/audit/work-items/{id}` and the health checks takes a **person's own token**. `GET /healthz` answers `200` while the process runs, and `GET /readyz` `200` while Postgres answers, else `503`. The tenant and the person come from the token, never from the request. A delegated token (one an agent holds) is refused on every route with `403`, because agents reach collab only through `/mcp`.
+Every route except `/mcp`, the `/internal/v1/` routes, `/v1/runs`, `/audit/work-items/{id}` and the health checks takes a **person's own token**. `GET /healthz` answers `200` while the process runs, and `GET /readyz` `200` while Postgres answers, else `503`. The tenant and the person come from the token, never from the request. A delegated token (one an agent holds) is refused on every route with `403`, because agents reach collab only through `/mcp`.
 
 ## Conventions
 
@@ -170,6 +170,8 @@ These need a tenant admin, or a member holding `work:admin` from `auth-server`.
 | `PUT /internal/v1/types/{type}` | A module declares an [item type](types.md). Only the owning module's service token, `t10-<module>`, may call it |
 | `PUT`, `DELETE /internal/v1/types/{type}/tenants/{tenant}` | The owning module tailors a type for one tenant, or puts it back on the default. See [tenant versions](types.md#tenant-versions) |
 | `GET /internal/v1/events?module=&after=&limit=` | The events about a module's [typed items](types.md#telling-the-owning-module), from every tenant, for that module's service token only |
+| `GET /internal/v1/groups/members/{principal}?tenant=` | The module contract's [groups](../../contracts/module/README.md#groups) feature: `{groups: [{ref, name, role}]}`, every work group the person or agent account is an active member of now, `role` `owner` or `member`. Members from a linked org unit count; archived work groups don't. Only the services in `GROUP_READERS` (such as `t10-memory`) may call it |
+| `GET /internal/v1/groups/of?tenant=&ref=` | `{groups: [{ref, name}]}`: the work group a `collab:work_item:` or `collab:work_group:` reference belongs to, empty for anything else, a deleted item or an archived work group. The same callers only |
 
 ## Ontology
 

@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/xiant10/t10-modkit/docsmcp"
+	"github.com/xiant10/t10-modkit/groups"
 	"github.com/xiant10/t10-modkit/httpjson"
 	"github.com/xiant10/t10-modkit/page"
 	"github.com/xiant10/t10-modkit/people"
@@ -59,7 +60,7 @@ const (
 // manifest tells a client this module is here and what it can rely on. Routes
 // and fields can only be added within an api_version.
 var manifest = map[string]any{
-	"id": "collab", "api_version": 1, "action_prefix": "work", "enabled": true, "features": []string{"attention", "item_types", "ontology", "auto_apply", "run_results"},
+	"id": "collab", "api_version": 1, "action_prefix": "work", "enabled": true, "features": []string{"attention", "item_types", "ontology", "auto_apply", "run_results", "groups"},
 	// trigger_events are the kinds this posts to t10-automations, each about one
 	// agent account, which an automation can fire on.
 	"trigger_events": []string{
@@ -110,6 +111,9 @@ type Deps struct {
 	AuditOpsKey string
 	// Stalls, when nil, is built from Pool.
 	Stalls *stalls.Service
+	// GroupReaders are the services that may read who is in which work group
+	// (GROUP_READERS). Empty, nobody may.
+	GroupReaders []string
 }
 
 // Server handles the API.
@@ -237,6 +241,10 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle(key, telemetry.Wrap(key, http.HandlerFunc(s.handleRunResult)))
 	key = "GET " + feedRoute
 	mux.Handle(key, telemetry.Wrap(key, http.HandlerFunc(s.handleModuleFeed)))
+	key = "GET " + groups.MembersRoute
+	mux.Handle(key, telemetry.Wrap(key, http.HandlerFunc(s.handleGroupsMembers)))
+	key = "GET " + groups.OfRoute
+	mux.Handle(key, telemetry.Wrap(key, http.HandlerFunc(s.handleGroupsOf)))
 	key = "GET " + auditItemRoute
 	mux.Handle(key, telemetry.Wrap(key, s.opsKey(s.handleAuditItem)))
 	key = "POST " + mcpRoute
