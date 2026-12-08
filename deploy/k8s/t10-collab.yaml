@@ -35,6 +35,9 @@ spec:
               value: https://auth.example.com
             - name: AUTH_URL
               value: http://auth-server.t10.svc.cluster.local:18000
+            # Who may read who is on which work group (the module contract's groups feature).
+            - name: GROUP_READERS
+              value: t10-memory
           envFrom:
             - secretRef:
                 name: t10-collab
