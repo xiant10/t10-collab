@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -276,20 +277,28 @@ type Service struct {
 // NewService builds a Service.
 func NewService(pool *pgxpool.Pool) *Service { return &Service{pool: pool} }
 
-// History returns one page of an item's events, oldest first. The caller must
+// History returns one page of an item's events, oldest first, or newest first
+// with newest set, its cursor then leading to older ones. The caller must
 // already have been allowed to read the item.
-func (s *Service) History(ctx context.Context, tenantID, itemID, cursor string, limit int) ([]Event, string, error) {
+func (s *Service) History(ctx context.Context, tenantID, itemID, cursor string, limit int, newest bool) ([]Event, string, error) {
 	after := int64(0)
+	if newest {
+		// No cursor starts from the newest.
+		after = math.MaxInt64
+	}
 	if cursor != "" {
 		var err error
 		if after, err = strconv.ParseInt(cursor, 10, 64); err != nil {
 			return nil, "", page.ErrBadCursor
 		}
 	}
-	rows, err := s.pool.Query(ctx,
-		`SELECT seq, id, COALESCE(item_id, ''), actor_user_id, COALESCE(actor_grant_id, ''), kind, detail, at FROM collab.events
-		 WHERE tenant_id = $1 AND item_id = $2 AND seq > $3 ORDER BY seq LIMIT $4`,
-		tenantID, itemID, after, limit+1)
+	query := `SELECT seq, id, COALESCE(item_id, ''), actor_user_id, COALESCE(actor_grant_id, ''), kind, detail, at FROM collab.events
+		 WHERE tenant_id = $1 AND item_id = $2 AND seq > $3 ORDER BY seq LIMIT $4`
+	if newest {
+		query = `SELECT seq, id, COALESCE(item_id, ''), actor_user_id, COALESCE(actor_grant_id, ''), kind, detail, at FROM collab.events
+		 WHERE tenant_id = $1 AND item_id = $2 AND seq < $3 ORDER BY seq DESC LIMIT $4`
+	}
+	rows, err := s.pool.Query(ctx, query, tenantID, itemID, after, limit+1)
 	if err != nil {
 		return nil, "", fmt.Errorf("list events: %w", err)
 	}
