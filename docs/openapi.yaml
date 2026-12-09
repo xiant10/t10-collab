@@ -1206,6 +1206,31 @@ paths:
                         org_unit_id: {type: string}
                   next_cursor: {type: string}
         default: {$ref: "#/components/responses/Error"}
+  /v1/people/names:
+    get:
+      summary: Name member IDs, current or former
+      description: For showing who did what. A member who left, or a retired agent teammate, keeps its name with former true. An ID that was never a member of the caller's tenant is left out.
+      operationId: namePeople
+      parameters:
+        - {name: ids, in: query, required: true, description: 1 to 100 comma-separated member IDs, schema: {type: string}}
+      responses:
+        "200":
+          description: The IDs that are or were members
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  people:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        user_id: {type: string}
+                        display_name: {type: string, description: Unverified. Can be empty}
+                        agent: {type: boolean}
+                        former: {type: boolean, description: No longer an active member}
+        default: {$ref: "#/components/responses/Error"}
   /v1/units:
     get:
       summary: The tenant's org units
