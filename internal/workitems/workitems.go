@@ -1428,8 +1428,9 @@ func (s *Service) namedMentions(ctx context.Context, tenantID, body string, ment
 	return body, mentions
 }
 
-// Comments returns one page of an item's comments, oldest first.
-func (s *Service) Comments(ctx context.Context, c policy.Caller, id, cursor string, limit int) ([]Comment, string, error) {
+// Comments returns one page of an item's comments, oldest first, or newest
+// first with newest set, its cursor then leading to older ones.
+func (s *Service) Comments(ctx context.Context, c policy.Caller, id, cursor string, limit int, newest bool) ([]Comment, string, error) {
 	if _, err := s.View(ctx, c, id); err != nil {
 		return nil, "", err
 	}
@@ -1437,10 +1438,15 @@ func (s *Service) Comments(ctx context.Context, c policy.Caller, id, cursor stri
 	if err != nil {
 		return nil, "", err
 	}
-	rows, err := s.pool.Query(ctx,
-		`SELECT id, author_id, body, created_at FROM collab.comments
+	query := `SELECT id, author_id, body, created_at FROM collab.comments
 		 WHERE tenant_id = $1 AND item_id = $2 AND deleted_at IS NULL AND (NOT $3 OR (created_at, id) > ($4, $5))
-		 ORDER BY created_at, id LIMIT $6`, c.TenantID, id, after, at, lastID, limit+1)
+		 ORDER BY created_at, id LIMIT $6`
+	if newest {
+		query = `SELECT id, author_id, body, created_at FROM collab.comments
+		 WHERE tenant_id = $1 AND item_id = $2 AND deleted_at IS NULL AND (NOT $3 OR (created_at, id) < ($4, $5))
+		 ORDER BY created_at DESC, id DESC LIMIT $6`
+	}
+	rows, err := s.pool.Query(ctx, query, c.TenantID, id, after, at, lastID, limit+1)
 	if err != nil {
 		return nil, "", fmt.Errorf("list comments: %w", err)
 	}

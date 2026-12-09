@@ -603,11 +603,12 @@ paths:
     parameters:
       - {$ref: "#/components/parameters/id"}
     get:
-      summary: Item history, oldest first
+      summary: Item history, oldest first, or newest first with order=desc
       operationId: listItemEvents
       parameters:
         - {$ref: "#/components/parameters/limit"}
         - {$ref: "#/components/parameters/cursor"}
+        - {$ref: "#/components/parameters/order"}
       responses:
         "200":
           description: One page
@@ -732,11 +733,12 @@ paths:
     parameters:
       - {$ref: "#/components/parameters/id"}
     get:
-      summary: Read comments, oldest first
+      summary: Read comments, oldest first, or newest first with order=desc
       operationId: listComments
       parameters:
         - {$ref: "#/components/parameters/limit"}
         - {$ref: "#/components/parameters/cursor"}
+        - {$ref: "#/components/parameters/order"}
       responses:
         "200":
           description: One page
@@ -1444,6 +1446,7 @@ components:
     id: {name: id, in: path, required: true, schema: {type: string}}
     limit: {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 200, default: 50}}
     cursor: {name: cursor, in: query, schema: {type: string}}
+    order: {name: order, in: query, description: "asc, oldest first, or desc, newest first with next_cursor leading to older entries", schema: {type: string, enum: [asc, desc], default: asc}}
   requestBodies:
     Ontology:
       description: The ontology contract's body for this route

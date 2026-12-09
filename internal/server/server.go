@@ -625,6 +625,19 @@ func limit(w http.ResponseWriter, r *http.Request) (int, bool) {
 	return n, true
 }
 
+// order reads a page's order: asc (the default, oldest first) or desc (newest
+// first, the cursor leading to older entries). It reports whether desc was asked.
+func order(w http.ResponseWriter, r *http.Request) (newest, ok bool) {
+	switch r.URL.Query().Get("order") {
+	case "", "asc":
+		return false, true
+	case "desc":
+		return true, true
+	}
+	writeError(w, http.StatusBadRequest, "invalid_request", "order must be asc or desc")
+	return false, false
+}
+
 func (s *Server) handleCreateItem(w http.ResponseWriter, r *http.Request, c policy.Caller) {
 	var req struct {
 		workitems.NewItem
@@ -807,12 +820,16 @@ func (s *Server) handleItemEvents(w http.ResponseWriter, r *http.Request, c poli
 	if !ok {
 		return
 	}
+	newest, ok := order(w, r)
+	if !ok {
+		return
+	}
 	id := r.PathValue("id")
 	if _, err := s.Items.View(r.Context(), c, id); err != nil {
 		failure(w, r, err)
 		return
 	}
-	events, next, err := s.Activity.History(r.Context(), c.TenantID, id, r.URL.Query().Get("cursor"), n)
+	events, next, err := s.Activity.History(r.Context(), c.TenantID, id, r.URL.Query().Get("cursor"), n, newest)
 	if err != nil {
 		failure(w, r, err)
 		return
@@ -871,7 +888,11 @@ func (s *Server) handleListComments(w http.ResponseWriter, r *http.Request, c po
 	if !ok {
 		return
 	}
-	comments, next, err := s.Items.Comments(r.Context(), c, r.PathValue("id"), r.URL.Query().Get("cursor"), n)
+	newest, ok := order(w, r)
+	if !ok {
+		return
+	}
+	comments, next, err := s.Items.Comments(r.Context(), c, r.PathValue("id"), r.URL.Query().Get("cursor"), n, newest)
 	if err != nil {
 		failure(w, r, err)
 		return

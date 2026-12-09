@@ -45,14 +45,14 @@ Users see these as "tasks".
 | `PATCH /v1/work-items/{id}` | Change `title`, `description`, `priority`, `status`, `due_at` (null clears it) or `fields` (merged; null clears a key). Needs `version` |
 | `GET /v1/types` | The [item types](types.md) in the caller's tenant, `collab.task` first, so a client can draw any item's fields |
 | `DELETE /v1/work-items/{id}` | Soft delete, for any owner, or the creator of an unowned work group item |
-| `GET /v1/work-items/{id}/events` | Its history, oldest first |
+| `GET /v1/work-items/{id}/events` | Its history, oldest first, or newest first with `order=desc`: its `next_cursor` then leads to older events. Any other `order` is `400 invalid_request` |
 | `POST /v1/work-items/{id}/claim` | Claim an unowned work group item |
 | `POST /v1/work-items/{id}/transition` | Take a typed item's transition: `{transition, note?, payload?, version?}`. The item read's `moves` lists those the caller may take |
 | `PUT /v1/work-items/{id}/work-group` | Put an item the caller owns on a work group, or take it off with `work_group_id: ""` |
 | `DELETE /v1/work-items/{id}/owners/me` | Stop being an owner. The last owner can't (`409 last_owner`) |
 | `PUT`, `DELETE /v1/work-items/{id}/collaborators/{user}` | Add or remove a collaborator |
 | `POST /v1/work-items/{id}/resume` | Wake the agent account holding the item, `{agent}`, with no comment: `204`, or `409 not_held`. See [Resume](workflows.md#resume) |
-| `GET`, `POST /v1/work-items/{id}/comments` | Read comments, oldest first, or add one: `{body, mentions?}`. `mentions` are user IDs to tell, who must be able to read the item |
+| `GET`, `POST /v1/work-items/{id}/comments` | Read comments, oldest first, or newest first with `order=desc` as for events, or add one: `{body, mentions?}`. `mentions` are user IDs to tell, who must be able to read the item |
 | `POST /v1/work-items/{id}/links` | Add a link: `{url, title?, kind?}`, with `url` https and at most 20 per item. `kind` is `pull_request`, `commit`, `build`, `document` or `other`, guessed from the URL when left out |
 | `DELETE /v1/work-items/{id}/links/{link}` | Remove a link |
 

@@ -132,7 +132,7 @@ func (s *Server) tools() []tool {
 				if _, err := s.Items.View(ctx, c, a.ID); err != nil {
 					return nil, err
 				}
-				events, next, err := s.Activity.History(ctx, c.TenantID, a.ID, a.Cursor, n)
+				events, next, err := s.Activity.History(ctx, c.TenantID, a.ID, a.Cursor, n, false)
 				return map[string]any{"events": events, "next_cursor": next}, err
 			}),
 		},
