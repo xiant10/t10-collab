@@ -120,11 +120,12 @@ type Deps struct {
 type Server struct {
 	Deps
 	ontology *ontology.Ontology
+	names    *nameCache
 }
 
 // New builds a Server.
 func New(d Deps) *Server {
-	s := &Server{Deps: d}
+	s := &Server{Deps: d, names: &nameCache{}}
 	if s.Questions == nil && d.Pool != nil && d.Items != nil && d.Offers != nil {
 		s.Questions = questions.NewService(d.Pool, d.Org, d.Items, d.Offers)
 	}
@@ -196,6 +197,7 @@ func (s *Server) routes() []route {
 		{"GET", "/v1/types", policy.ActionRead, s.handleListTypes},
 
 		{"GET", "/v1/people", policy.ActionRead, s.handlePeople},
+		{"GET", "/v1/people/names", policy.ActionRead, s.handleNames},
 		{"GET", "/v1/units", policy.ActionRead, s.handleUnits},
 
 		{"GET", "/v1/notifications", policy.ActionRead, s.handleNotifications},

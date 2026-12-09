@@ -139,6 +139,7 @@ An owner of an item asks a member who can read it, keeping the item. [`questions
 | Method and path | Does |
 | --- | --- |
 | `GET /v1/people?q=&unit=` | Active members of the tenant by display name, people and agent teammates (`agent: true`) |
+| `GET /v1/people/names?ids=` | Names for 1 to 100 member IDs, current or former (`former: true`), for showing who did what; IDs that were never members are left out |
 | `GET /v1/units` | The tenant's org units |
 | `GET /v1/notifications?after=` | The caller's notifications after a cursor, oldest first, with the next `cursor`. Poll about every 30 seconds |
 | `POST /v1/notifications/read` | Mark some read: `{ids}` |

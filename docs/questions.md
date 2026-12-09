@@ -34,7 +34,7 @@ A question's states: `open`, `answered`, `withdrawn`, and `closed`, when it ends
 ## Who is waited on
 
 - An item's read carries `questions`: its open questions, each with who asked, who is asked and since when, for whoever reads the item.
-- `GET /v1/work-items/{id}/questions` lists all its questions with their answers.
+- `GET /v1/work-items/{id}/questions` lists all its questions with their answers. Workbench reads it so that a question stays in the task's Activity once it's answered, withdrawn or closed.
 - `GET /v1/work-items?view=asked` is the items with a question open to the caller. Workbench puts them on Home's attention list.
 - The brief holds the open questions the caller asked or is asked, and its own questions answered since it last acted, with the answer: that's where an agent woken by `work.answered` reads it.
 
