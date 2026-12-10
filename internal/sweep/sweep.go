@@ -1,6 +1,7 @@
 // Package sweep is the 15-minute job. The auth service publishes no change
 // events, so this module has to find out for itself. It keeps team-linked work groups
-// current, and moves work away from people who have left.
+// current, and moves work away from people who have left. It also deletes the
+// files of items deleted more than 7 days ago.
 package sweep
 
 import (
@@ -18,6 +19,7 @@ import (
 	"t10-collab/internal/policy"
 	"t10-collab/internal/stalls"
 	"t10-collab/internal/workgroups"
+	"t10-collab/internal/workitems"
 )
 
 const (
@@ -77,7 +79,17 @@ func (s *Sweeper) Once(ctx context.Context) error {
 		// call even when ctx has already been cancelled.
 		_, _ = conn.Exec(context.WithoutCancel(ctx), "SELECT pg_advisory_unlock($1)", lock)
 	}()
-	return errors.Join(s.linkedLists(ctx), s.departures(ctx), s.forgetRunResults(ctx))
+	return errors.Join(s.linkedLists(ctx), s.departures(ctx), s.forgetRunResults(ctx), s.deletedItemsFiles(ctx))
+}
+
+// deletedItemsFiles deletes the files of items deleted over workitems.FilesKept
+// ago, rows and bytes, so they stop counting toward the limits.
+func (s *Sweeper) deletedItemsFiles(ctx context.Context) error {
+	n, err := workitems.PurgeDeletedFiles(ctx, s.pool, time.Now().Add(-workitems.FilesKept))
+	if n > 0 {
+		slog.InfoContext(ctx, "deleted items' files purged", "files", n)
+	}
+	return err
 }
 
 // runResultsKept is how long a run result's firing ID is kept to turn away a

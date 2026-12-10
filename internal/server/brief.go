@@ -85,7 +85,9 @@ type briefItem struct {
 	State       string           `json:"state,omitempty"`
 	Fields      map[string]any   `json:"fields"`
 	Links       []workitems.Link `json:"links"`
-	Version     int              `json:"version"`
+	// Files are the item's files, newest first, with no bytes.
+	Files   []toolFile `json:"files"`
+	Version int        `json:"version"`
 }
 
 type briefWorkGroup struct {
@@ -203,6 +205,9 @@ func (s *Server) brief(ctx context.Context, c policy.Caller, id string) (Brief, 
 			Links: item.Links, Version: item.Version,
 		},
 		Earlier: []briefHandoff{}, Questions: []briefQuestion{},
+	}
+	if b.Item.Files, err = s.toolFiles(ctx, c, item.ID); err != nil {
+		return Brief{}, err
 	}
 	if item.WorkGroupID != "" {
 		list, err := s.WorkGroups.Brief(ctx, c.TenantID, item.WorkGroupID)

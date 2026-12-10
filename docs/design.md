@@ -65,7 +65,7 @@ Users see "task". Code, schema, API routes and tool names say **work item**, so 
 
 - Let a member send an item to another member, who accepts or declines it; let a manager assign one to someone beneath them.
 - Show each member what they've received, sent, own and follow, and what's up for grabs on their work groups.
-- Let a group manage items together, with shared status, comments, links and history, and a route through stages.
+- Let a group manage items together, with shared status, comments, links, files and history, and a route through stages.
 - Let agent teammates take part with their own rights, without looping and without anyone getting their work unasked.
 - Keep every action attributable to a member, and to the agent grant if one acted for them.
 - Keep tenants isolated by database constraints as well as code.
@@ -73,7 +73,7 @@ Users see "task". Code, schema, API routes and tool names say **work item**, so 
 **Non-goals**
 
 - Sprints, boards, subtasks, dependencies, recurring items, labels and time tracking.
-- File attachments: documents belong to `t10-knowledge`. An item holds **links** instead, up to 20 `https` URLs with a title and a kind (`pull_request`, `commit`, `build`, `document`, `other`), taken from the URL when left out. Nothing fetches them.
+- A file service or document management. An item holds a few **files** of its own (see [Task files](#task-files)), and **links**, up to 20 `https` URLs with a title and a kind (`pull_request`, `commit`, `build`, `document`, `other`), taken from the URL when left out, which nothing fetches. Documents the whole tenant reads belong to `t10-knowledge`.
 - Chat: comments belong to one item.
 - Push notifications, email and SMS: notifications are stored apart from delivery, so a channel can be added later.
 - Work shared across tenants.
@@ -112,7 +112,7 @@ stateDiagram-v2
 flowchart TB
   wb["workbench<br/>Tasks, work groups, Home, bell, search"] -->|user token, module proxy| collab["t10-collab<br/>API, policy, sweep, outbox"]
   harness["agent-pi, agent-ti<br/>assistants and agent teammates"] -->|grant token, /mcp| collab
-  runner["t10-runner, through workbench"] -->|teammate token, /mcp| collab
+  runner["t10-runner, through workbench"] -->|teammate token, /mcp; files token, item file routes| collab
   collab -->|org reads, service token; JWKS| auth["auth-server"]
   collab -->|events about agent accounts| automations["t10-automations"]
   collab --> db[("Postgres: collab")]
@@ -127,7 +127,7 @@ flowchart TB
 
 | Package | Owns |
 | --- | --- |
-| `workitems` | Items, status, owners, collaborators, comments, links, which work group an item is on |
+| `workitems` | Items, status, owners, collaborators, comments, links, files, which work group an item is on |
 | `offers` | Sending, accepting, declining, withdrawing, workflow moves |
 | `ontology` | The [ontology](ontology.md): tasks, work groups, comments and offers as objects, and actions over these services |
 | `workgroups` | Work groups, members, unit links, workflows and who holds stages |
@@ -135,7 +135,7 @@ flowchart TB
 | `activity` | History, notifications, mentions, and writing the outbox |
 | `events` | Posting the outbox to `t10-automations`, at least once, with backoff |
 | `people` | Cached org reads from `auth-server` |
-| `sweep` | The 15-minute job: departures and team-linked work group members |
+| `sweep` | The 15-minute job: departures, team-linked work group members, and deleted items' files |
 | `server` | HTTP routes with their required action, and the MCP tools |
 
 ### Who the caller is
@@ -146,7 +146,7 @@ The tenant always comes from the token's `tid`. A token with no `tid`, such as a
 | --- | --- |
 | A person's | Routes, checked by `policy` |
 | A delegated grant's (an assistant for a person) | Only `/mcp`, needing the tool's `work:*` action on the token and every grant, then checked as the person. Read and draft only |
-| An agent teammate's | Only `/mcp`, as the agent account, with the agent-only tools too |
+| An agent teammate's | `/mcp`, as the agent account, with the agent-only tools too; and with audience `t10-collab`, an item's file routes, nothing else (see [Task files](#task-files)) |
 | A service's own | Refused on member routes |
 
 The caller's own membership is trusted from the token, which is at most 5 minutes old. An action that names another member, such as a send or adding a collaborator, checks that member with `auth-server` and fails closed. So people keep reading and editing through a short auth outage, while sending stops.
@@ -159,7 +159,9 @@ These live only in `policy`. List reads apply them in SQL before pagination and 
 | --- | --- |
 | Read, comment | Creator, owners, collaborators, the recipient of a pending offer, members of the item's work group |
 | Read only | Any owner's manager, if the tenant's manager visibility allows it |
-| Edit fields, change status, add links | Creator, owners, collaborators, members of the item's work group |
+| Edit fields, change status, add links and files | Creator, owners, collaborators, members of the item's work group |
+| List and download files | Whoever may read the item, a manager included |
+| Remove a file | The account that added it, or any owner |
 | Send | Any owner. For an unowned work group item, any work group member |
 | Accept, decline | The offer's recipient |
 | Withdraw | The offer's sender, or any owner |
@@ -204,6 +206,7 @@ Foreign keys include `tenant_id`, so cross-tenant links are impossible. User IDs
 | `work_items` | Title, description, status, priority, due date, creator, `work_group_id`, `stage`, `rounds`, `version`, `client_ref`, soft delete, departure queue |
 | `work_item_owners`, `work_item_collaborators` | Who owns and who works on an item. An item off a work group always has an owner |
 | `work_item_links` | Up to 20 links per item |
+| `work_item_files` | Up to 10 current files per item, with their bytes; a removed or replaced file keeps its row without them |
 | `offers` | Sends: `transfer` or `share`, `pending`, `assigned`, `accepted`, `declined`, `withdrawn`, `voided`, `expired` |
 | `work_groups`, `work_group_members` | Work groups, with their charter, and their members: `owner` or `member`, `manual` or `org`, and `holds_at` for a plain member who agreed to hold stages |
 | `list_workflows` | A work group's workflow as one JSON document, with each stage's outputs, a version, rounds, lead and `auto_start` |
@@ -223,7 +226,7 @@ Every route needs a bearer token and every work group read is paginated. [`opena
 
 | Area | Routes |
 | --- | --- |
-| Items | `POST`, `GET /v1/work-items` (`view=owned`, `claimable`, `sent`, `collaborating`, `work_group`, `reports`, `asked`; `q`, `status`, due range); `GET`, `PATCH`, `DELETE /v1/work-items/{id}`; `/events`; `/claim`; `/owners/me`; `/collaborators/{user}`; `/comments`; `/links`; `PUT /list` |
+| Items | `POST`, `GET /v1/work-items` (`view=owned`, `claimable`, `sent`, `collaborating`, `work_group`, `reports`, `asked`; `q`, `status`, due range); `GET`, `PATCH`, `DELETE /v1/work-items/{id}`; `/events`; `/claim`; `/owners/me`; `/collaborators/{user}`; `/comments`; `/links`; `/files`, `/files/{file}`; `PUT /list` |
 | Sending | `POST /v1/work-items/{id}/send`; `GET /v1/offers?box=inbox\|sent`; `POST /v1/offers/{id}/accept\|decline\|withdraw` |
 | Work groups | `GET`, `POST /v1/work-groups`; `GET`, `PATCH /v1/work-groups/{id}`; `PUT`, `DELETE /v1/work-groups/{id}/members/{user}`; `PUT`, `DELETE /v1/work-groups/{id}/holding`; `PUT`, `DELETE /v1/work-groups/{id}/charter` |
 | Workflows | `PUT`, `DELETE /v1/work-groups/{id}/workflow`; `POST /v1/work-items/{id}/stage\|advance`; `GET /v1/work-items/{id}/handoffs\|brief` |
@@ -236,6 +239,26 @@ Every route needs a bearer token and every work group read is paginated. [`opena
 | Agents | `POST /mcp`: the generated `work_describe`, `work_search`, `work_get`, `work_propose`, `work_act`, with `work_people` and `work_history`; and for agent teammates only `work_brief`, `work_workflow`, `work_ask`, `work_answer`, `work_create`, `work_update`, `work_comment`, `work_link`, `work_send`, `work_advance`, `work_transition`, `work_accept`, `work_decline`, `work_claim` |
 
 Clients poll notifications about every 30 seconds. Polling needs no broker, and SSE can be added later without changing the data.
+
+## Task files
+
+An item holds files: the screenshot, spec, log or CSV a person gives an agent teammate, and the report it hands back. This reverses the first design's "links only", which pointed documents at `t10-knowledge`: knowledge stays the place for documents the whole tenant reads, while task files follow the task's own access, which only collab knows. A separate file module would have to ask collab on every read and keep a copy of these rules.
+
+**Storage.** `collab.work_item_files(tenant_id, id, item_id, name, size, mime_type, sha256, data, added_by, created_at, removed_at, replaced_by)`. The bytes are Postgres `bytea` in `data`, which only the download reads; lists never select it. At these limits that keeps things simple: the bytes back up with the rows and work across replicas with no shared volume. A move to object storage behind the same routes is a later change if tenants outgrow 1 GB. Removing or replacing a file clears `data` and sets `removed_at` (and `replaced_by`), keeping the row; a partial unique index holds one current file per name on an item.
+
+**Access.** Through `policy`, as for links: adding needs the right to edit the item, listing and downloading the right to read it (a manager's read included), and removing is for the account that added the file or an owner. A missing item and a forbidden one both answer `404`; a reader who may not remove gets `403`.
+
+**Limits.** 5 MB a file, 10 files an item, 50 MB per account in a tenant and 1 GB per tenant, the byte limits set by `COLLAB_FILE_BYTES`, `COLLAB_ACCOUNT_FILE_BYTES` and `COLLAB_TENANT_FILE_BYTES`. The body is read with a cap of the file limit plus one byte, before any lock is taken. Then, in one transaction, the item's row is locked (which serializes the per-item count and names), and the totals are summed under transaction-level advisory locks on the account in the tenant and then on the tenant, so two posts at once can't both pass. Totals count files not removed, a deleted item's included until the sweep deletes them, so deleting a task doesn't free space at once. A refused post keeps nothing.
+
+**Names.** The last path segment of the name given, without control characters and leading dots, at most 200 characters, its extension kept. The same name from the same account replaces that account's file, so an agent writing `report.md` every round keeps one copy and its limits don't fill. A name another account holds is numbered, `notes (2).txt`, so nobody's file is overwritten by someone else. The type comes from the extension by a fixed table, never from the client, falling back to `application/octet-stream`. Downloads go out as `attachment` with `nosniff` and a sandboxing CSP, so nothing renders from Workbench's origin.
+
+**Activity, not events.** `file.added`, `file.replaced` and `file.removed` go in the item's history like `link.added`, and tell nobody: no notification and no outbox row, so no agent is woken by an upload in a busy task. A person who wants an agent to act on a new file sends the item or comments.
+
+**Deletion.** A deleted item's files stop being listed or served at once, since every file route reads the item first. The 15-minute sweep deletes their rows and bytes 7 days after the item's deletion.
+
+**Agents.** `work_get` and `work_brief` list an item's files (`id`, `name`, `size`, `mime_type`, `added_by` as a name, `created_at`), newest first, never the bytes: base64 in a tool result would put a file into the model's context whether it reads it or not, and the tool gateway isn't a file transport. An external agent teammate's runner moves the bytes instead, with a short-lived token of its own for these routes.
+
+**The agent-token exception.** Collab's routes refuse agent tokens, because an action can't tell a route's admin half from the rest. The item file routes are the one exception, and a narrow one: the token's principal must be an agent account (`acc_…`), its audience `t10-collab`, its grant chain unconstrained, and its chain must hold `work:read` to list and download or `work:write` to add and remove (a simulated run only reads). The caller is then the agent account, checked by the same `policy` as a person, and its grant goes on the history. Every other route still answers such a token `403`.
 
 ## When someone leaves
 
@@ -292,6 +315,7 @@ t10 is meant to work as one system: one frame, one sign-in, one bell and search 
 - **Rollout:** auth prerequisites; core items, offers, comments, history and notifications; collaborators, work groups and claiming; departures, settings, manager visibility and team-linked work groups; agents on `/mcp`, read and draft only.
 - **Nov 2026:** Workbench's Tasks and work groups screens; agent teammates, intake and the outbox (`t10-agent-control/docs/tenant-agents.md`, step T2); where an item stands; links for external teammates; work group workflows; holders who agree; items moved onto lists; search. Collab then served the ontology, its assistants' tools became the generated ones, and drafts replaced suggestions (workspace change `adopt-ontology-collab`).
 - **Dec 2026:** stage outputs, hand-off records, a work group's charter and the brief a holder starts from ([workflows.md](workflows.md)); questions on items with their own limits and re-addressing ([questions.md](questions.md)) (workspace change `add-team-handoffs`).
+- **Dec 2026:** task files, reversing "links only" (workspace change `add-task-files`).
 
 **Alternatives considered**
 

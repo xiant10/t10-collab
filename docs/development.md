@@ -23,14 +23,14 @@ How the code works and how to change it safely. [`design.md`](design.md) is the 
 | `internal/config` | Environment variables |
 | `internal/db` | The pool, and embedded migrations applied at start under an advisory lock |
 | `internal/policy` | `Caller`, every access rule (`Relation.CanRead`, `CanEdit`, `CanSend`…), and `VisibleSQL`, the read rule as a SQL filter |
-| `internal/workitems` | Items, status, owners, collaborators, comments, links |
+| `internal/workitems` | Items, status, owners, collaborators, comments, links, files (`files.go`) |
 | `internal/ontology` | The ontology: objects over the services' reads, actions over their writes ([ontology.md](ontology.md)) |
 | `internal/types` | Item types modules declare: definitions, field checks, the store. See [`types.md`](types.md) |
 | `internal/offers` | Sends, accepts, declines, withdrawals, the agent-loop redirect, and workflow moves (`workflow.go`) |
 | `internal/workgroups` | Work groups, members, unit links, workflows and stage holders |
 | `internal/activity` | `Record` (event, notifications and outbox rows in one call), item history, the notification feed, agent hop counts |
 | `internal/events` | The outbox poster to `t10-automations` |
-| `internal/sweep` | The 15-minute job: team-linked work groups, and moving work away from members who left |
+| `internal/sweep` | The 15-minute job: team-linked work groups, moving work away from members who left, and deleting deleted items' files after 7 days |
 | `internal/roles` | Who administers collab: tenant admins and holders of `work:admin` |
 | `internal/server` | HTTP routes (`server.go`) with the action each needs, and the agent tools (`mcp.go`) |
 | `third_party/t10-modkit` | Org reads (`people`), IDs and paging, as a source snapshot until modkit is released |
@@ -69,7 +69,7 @@ The notification feed (`GET /v1/notifications`) pages by a `<xid>.<seq>` cursor 
 
 - **One access rule, in two forms.** `Relation.CanRead` and `policy.VisibleSQL` must change together. Lists filter in SQL before paging, so a page never comes back short because rows were hidden afterwards.
 - **Record in the same transaction.** Any state change calls `activity.Record` before commit. History, notifications and outbox rows never disagree with the item.
-- **Agents only through `/mcp`.** Routes refuse delegated tokens. A new agent ability is a tool with an action, and it's `agentOnly` when only a teammate acting as itself should have it.
+- **Agents only through `/mcp`.** Routes refuse delegated tokens. A new agent ability is a tool with an action, and it's `agentOnly` when only a teammate acting as itself should have it. The one exception is an item's file routes, for an agent teammate's token (`teammateFiles` in `server/files.go`); don't widen it.
 - **Text from people is data.** A tool result goes in `<module_record>`, and a work item prompt goes through `workItemPrompt` on the workbench side. Don't build instructions out of item text.
 - **"Task" in the UI, "work item" in code.** A search for `task` in t10 code should find only agent work.
 - **Migrations.** Add a new numbered file in `internal/db/migrations`, and never edit one that has shipped.
@@ -107,6 +107,7 @@ Roll back with `kubectl rollout undo`. On its own, `docker compose up -d --build
 | `AUTOMATIONS_URL` | `t10-automations`, which takes teammates' events. Empty turns posting off |
 | `COLLAB_LISTEN_ADDR` | Listen address |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Tracing. Empty turns it off |
+| `COLLAB_FILE_BYTES`, `COLLAB_ACCOUNT_FILE_BYTES`, `COLLAB_TENANT_FILE_BYTES` | Task file limits in bytes: each file, each account's files in a tenant, each tenant's. Default 5 MB, 50 MB and 1 GB. See [operations.md](operations.md) |
 
 ## Tests
 

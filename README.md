@@ -38,7 +38,7 @@ Built and in use. Workbench is its client, and agents reach it over MCP at `/mcp
 | Removing or demoting a work group's last owner isn't covered | Refused with `409 last_list_owner` | A work group with no owner can't be managed |
 | Changing a link to another unit isn't covered | The old unit's members become `manual`, the same as clearing | Nobody loses access by surprise |
 | Agents get `work:send` and `work:delete` tools, outside default grants | An assistant acting for a person has no such tools; only an agent teammate, acting as itself, sends, accepts, declines, claims and advances | The design's open question recommended read and draft only for assistants. Fewer tools means less for injected text to reach |
-| Delegated tokens use the API like any caller | Routes still refuse them, and only `/mcp` takes them | One action can't tell `PUT /v1/admin/settings` from an ordinary write, so `work:write` would reach settings for an admin's agent |
+| Delegated tokens use the API like any caller | Routes still refuse them, and only `/mcp` takes them, except that an agent teammate's token with audience `t10-collab` reaches an item's file routes | One action can't tell `PUT /v1/admin/settings` from an ordinary write, so `work:write` would reach settings for an admin's agent. File bytes don't belong in a tool result |
 
 The first three, and the four on departures, come from the design review. `docs/design.md` now describes departures as built.
 
@@ -95,12 +95,12 @@ Tests need a throwaway Postgres, because they drop the `collab` schema. `make te
 
 | Package | Owns |
 | --- | --- |
-| `internal/workitems` | Items, status, owners, collaborators, comments |
+| `internal/workitems` | Items, status, owners, collaborators, comments, links, files |
 | `internal/types` | Item types modules declare, see [`docs/types.md`](docs/types.md) |
 | `internal/ontology` | The ontology over tasks, work groups, comments and offers, see [`docs/ontology.md`](docs/ontology.md) |
 | `internal/offers` | Sending, accepting, declining, withdrawing |
 | `internal/workgroups` | Work groups, their members and their unit links |
-| `internal/sweep` | The 15-minute job: team-linked work groups, and moving work from people who leave |
+| `internal/sweep` | The 15-minute job: team-linked work groups, moving work from people who leave, and deleting deleted items' files |
 | `internal/policy` | Every access rule, tenant settings, and the SQL filter for "items this user can see" |
 | `internal/activity` | Item history and in-app notifications |
 | `internal/roles` | Who administers collab: tenant admins, and holders of `work:admin` from `auth-server` |

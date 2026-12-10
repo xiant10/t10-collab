@@ -158,13 +158,14 @@ func scanItem(row pgx.Row, extra ...any) (Item, error) {
 
 // Service manages items.
 type Service struct {
-	pool *pgxpool.Pool
-	org  Org
+	pool  *pgxpool.Pool
+	org   Org
+	files FileLimits
 }
 
 // NewService builds a Service.
 func NewService(pool *pgxpool.Pool, org Org) *Service {
-	return &Service{pool: pool, org: org}
+	return &Service{pool: pool, org: org, files: DefaultFileLimits}
 }
 
 // NewItem describes an item to create.

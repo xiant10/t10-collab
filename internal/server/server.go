@@ -166,6 +166,10 @@ func (s *Server) routes() []route {
 		{"POST", "/v1/work-items/{id}/resume", policy.ActionWrite, s.handleResume},
 		{"POST", "/v1/work-items/{id}/links", policy.ActionWrite, s.handleAddLink},
 		{"DELETE", "/v1/work-items/{id}/links/{link}", policy.ActionWrite, s.handleRemoveLink},
+		{"GET", filesRoute, policy.ActionRead, s.handleListFiles},
+		{"POST", filesRoute, policy.ActionWrite, s.handleAddFile},
+		{"GET", fileRoute, policy.ActionRead, s.handleGetFile},
+		{"DELETE", fileRoute, policy.ActionWrite, s.handleRemoveFile},
 		{"POST", "/v1/work-items/{id}/send", policy.ActionSend, s.handleSend},
 		{"POST", "/v1/work-items/{id}/advance", policy.ActionSend, s.handleAdvance},
 		{"POST", "/v1/work-items/{id}/stage", policy.ActionSend, s.handlePutAtStage},
@@ -258,10 +262,12 @@ func (s *Server) Handler() http.Handler {
 	return logged(mux)
 }
 
-// guard admits a person's token only. The tenant comes from the token, and a
-// token with none, like a platform admin's, gets no path into business records.
+// guard admits a person's token. The tenant comes from the token, and a token
+// with none, like a platform admin's, gets no path into business records.
 // Agents use /mcp instead: an action can't tell a route's admin half from the
 // rest, so work:write here would reach tenant settings for an admin's agent.
+// The one exception is an item's file routes, which an agent teammate's token
+// reaches (see teammateFiles): bytes don't go through /mcp.
 func (s *Server) guard(rt route) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
@@ -274,13 +280,20 @@ func (s *Server) guard(rt route) http.Handler {
 			unauthorized(w)
 			return
 		}
-		if who.UserID == "" || who.TenantID == "" || who.Agent != nil {
+		if who.UserID == "" || who.TenantID == "" || (who.Agent != nil && !teammateFiles(rt, who)) {
 			writeError(w, http.StatusForbidden, "forbidden", "this token can't use this route")
 			return
 		}
 		r = r.WithContext(telemetry.WithTenant(r.Context(), who.TenantID))
-		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
-		rt.handler(w, r, policy.Caller{TenantID: who.TenantID, UserID: who.UserID})
+		c := policy.Caller{TenantID: who.TenantID, UserID: who.UserID}
+		if who.Agent != nil {
+			c.GrantID, c.GrantChain = who.Agent.GrantID, grantIDs(who.Agent.Chain)
+		}
+		if !(rt.method == http.MethodPost && rt.pattern == filesRoute) {
+			// An upload reads its body with the file limit instead.
+			r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+		}
+		rt.handler(w, r, c)
 	})
 }
 

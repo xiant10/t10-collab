@@ -214,3 +214,43 @@ func TestAListBecomesAWorkGroup(t *testing.T) {
 		t.Errorf("kinds after the rollback = %s %v", kinds, err)
 	}
 }
+
+// TestTaskFilesMigrateOverExistingItems applies 0021 over an item from before
+// it: the item stays, and the files table holds one current file per name, with
+// bytes exactly while the file isn't removed.
+func TestTaskFilesMigrateOverExistingItems(t *testing.T) {
+	pool, ctx := migrateBefore(t, "migrations/0021")
+	if _, err := pool.Exec(ctx, "INSERT INTO collab.work_items (tenant_id, id, title, creator_id) VALUES ('t', 'wi_1', 'Refunds', 'usr_a')"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	insert := func(id, name, data string) error {
+		_, err := pool.Exec(ctx, `INSERT INTO collab.work_item_files (tenant_id, id, item_id, name, size, mime_type, sha256, data, added_by)
+			VALUES ('t', $1, 'wi_1', $2, 1, 'text/plain', '', $3::bytea, 'usr_a')`, id, name, data)
+		return err
+	}
+	if err := insert("fil_1", "a.txt", "x"); err != nil {
+		t.Fatal(err)
+	}
+	if err := insert("fil_2", "a.txt", "y"); !IsUniqueViolation(err, "work_item_files_name") {
+		t.Errorf("a second current a.txt = %v", err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE collab.work_item_files SET removed_at = now() WHERE id = 'fil_1'"); err == nil {
+		t.Error("a removed file kept its bytes")
+	}
+	if _, err := pool.Exec(ctx, "UPDATE collab.work_item_files SET removed_at = now(), data = NULL WHERE id = 'fil_1'"); err != nil {
+		t.Fatal(err)
+	}
+	if err := insert("fil_2", "a.txt", "y"); err != nil {
+		t.Errorf("a.txt after the first was removed = %v", err)
+	}
+	if err := insert("fil_3", "", "z"); err == nil {
+		t.Error("an empty name was kept")
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO collab.work_item_files (tenant_id, id, item_id, name, size, mime_type, sha256, data, added_by)
+		VALUES ('t', 'fil_4', 'wi_missing', 'b.txt', 1, 'text/plain', '', 'x', 'usr_a')`); err == nil {
+		t.Error("a file of no item was kept")
+	}
+}

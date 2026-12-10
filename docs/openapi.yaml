@@ -807,6 +807,85 @@ paths:
       responses:
         "204": {description: Removed}
         default: {$ref: "#/components/responses/Error"}
+  /v1/work-items/{id}/files:
+    parameters:
+      - {$ref: "#/components/parameters/id"}
+    get:
+      summary: The item's files, newest first
+      description: >-
+        For anyone who may read the item, a manager reading a report's item included. Never the bytes. An agent
+        teammate's token with audience t10-collab and work:read reaches this route too, as the agent account: the item
+        file routes are the only routes such a token reaches.
+      operationId: listFiles
+      responses:
+        "200":
+          description: The files
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  files: {type: array, items: {$ref: "#/components/schemas/File"}}
+        default: {$ref: "#/components/responses/Error"}
+    post:
+      summary: Add a file
+      description: >-
+        The raw body is the file, at most 5 MB (COLLAB_FILE_BYTES). Content-Type is ignored: the type comes from the
+        name's extension, or application/octet-stream. For anyone who may edit the item, or an agent teammate's token
+        with work:write. A name the caller already used on the item replaces that file; one another account used
+        becomes "stem (2).ext", "(3)" and so on. At most 10 files per item, 50 MB per account in a tenant
+        (COLLAB_ACCOUNT_FILE_BYTES) and 1 GB per tenant (COLLAB_TENANT_FILE_BYTES), counting files not removed, a
+        deleted item's included until the sweep deletes them. Activity records file.added or file.replaced, and
+        nobody is notified or woken.
+      operationId: addFile
+      parameters:
+        - name: name
+          in: query
+          required: true
+          description: The file's name. Its last path segment is kept, without control characters and leading dots, at most 200 characters
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: {type: string, format: binary}
+      responses:
+        "201":
+          description: Added
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/File"}
+        "400": {description: "bad_name: the name is empty once cleaned", content: {application/json: {schema: {$ref: "#/components/schemas/ErrorBody"}}}}
+        "409": {description: "too_many_files: the item holds 10 files", content: {application/json: {schema: {$ref: "#/components/schemas/ErrorBody"}}}}
+        "413": {description: "file_too_large, account_file_limit or tenant_file_limit, with a message naming the limit", content: {application/json: {schema: {$ref: "#/components/schemas/ErrorBody"}}}}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/work-items/{id}/files/{file}:
+    parameters:
+      - {$ref: "#/components/parameters/id"}
+      - {name: file, in: path, required: true, schema: {type: string}}
+    get:
+      summary: Download a file
+      description: >-
+        Its bytes, for anyone who may read the item, with Content-Type the file's mime_type, Content-Disposition
+        attachment with filename*=UTF-8'' and the name percent-encoded, X-Content-Type-Options nosniff and
+        Content-Length. A removed file, and every file of a deleted item, answers 404.
+      operationId: getFile
+      responses:
+        "200":
+          description: The file's bytes
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      summary: Remove a file
+      description: >-
+        For the account that added it, or an owner of the item; others who may read the item get 403. Its bytes are
+        deleted, it stops counting toward the limits at once, and Activity records file.removed.
+      operationId: removeFile
+      responses:
+        "204": {description: Removed}
+        default: {$ref: "#/components/responses/Error"}
   /v1/work-items/{id}/send:
     parameters:
       - {$ref: "#/components/parameters/id"}
@@ -1830,6 +1909,23 @@ components:
         kind: {type: string, enum: [pull_request, commit, build, document, other]}
         added_by: {type: string}
         created_at: {type: string, format: date-time}
+    File:
+      type: object
+      properties:
+        id: {type: string, description: "fil_ and hex"}
+        name: {type: string}
+        size: {type: integer, description: Bytes}
+        mime_type: {type: string}
+        sha256: {type: string, description: The bytes' SHA-256, in hex}
+        added_by: {type: string, description: The account that added it}
+        added_by_name: {type: string, description: "Its display name, empty when the directory couldn't say"}
+        created_at: {type: string, format: date-time}
+    ErrorBody:
+      type: object
+      required: [error]
+      properties:
+        error: {$ref: "#/components/schemas/ErrorCode"}
+        message: {type: string}
     Offer:
       type: object
       properties:
@@ -1888,6 +1984,11 @@ components:
         - last_owner
         - work_group_archived
         - too_many_links
+        - too_many_files
+        - bad_name
+        - file_too_large
+        - account_file_limit
+        - tenant_file_limit
         - managed_by_unit
         - not_accepting
         - not_for_type

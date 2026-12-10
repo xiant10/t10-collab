@@ -17,14 +17,15 @@ The reference for calling `t10-collab`: people's routes, admin routes, the agent
 | A browser, through workbench | `/api/modules/collab`, such as `/api/modules/collab/v1/work-items` | Workbench adds the signed-in person's token |
 | Another service, or a test | `http://t10-collab:18040` on the cluster, `:8082` in its own Compose stack | A person's own access token from `auth-server` |
 | An agent | `POST /mcp` | A delegated token whose grant lists `t10-collab` as an audience |
+| An agent teammate's runner, for an item's files | `/v1/work-items/{id}/files…` | An agent teammate's delegated token with audience `t10-collab` |
 | The t10-ops add-on | `GET /audit/work-items/{id}` | The deployment's `AUDIT_OPS_KEY` |
 | A coding agent reading these docs | `POST /docs/mcp` | None. It serves the docs for people building on t10, as the workspace's [docs contract](../../contracts/docs/README.md) describes |
 
-Every route except `/mcp`, the `/internal/v1/` routes, `/v1/runs`, `/audit/work-items/{id}` and the health checks takes a **person's own token**. `GET /healthz` answers `200` while the process runs, and `GET /readyz` `200` while Postgres answers, else `503`. The tenant and the person come from the token, never from the request. A delegated token (one an agent holds) is refused on every route with `403`, because agents reach collab only through `/mcp`.
+Every route except `/mcp`, the `/internal/v1/` routes, `/v1/runs`, `/audit/work-items/{id}` and the health checks takes a **person's own token**. `GET /healthz` answers `200` while the process runs, and `GET /readyz` `200` while Postgres answers, else `503`. The tenant and the person come from the token, never from the request. A delegated token (one an agent holds) is refused on every route with `403`, because agents reach collab only through `/mcp`. The one exception is an item's [files](#files-on-a-work-item): an agent teammate's token (its principal an `acc_` account) with audience `t10-collab` and no grant constraints reaches those four routes, reading with `work:read` and adding or removing with `work:write`, checked as the agent account under the same rules as a person. Every other route still refuses it.
 
 ## Conventions
 
-- **JSON** both ways, with bodies up to 1 MiB. Times are RFC 3339.
+- **JSON** both ways, with bodies up to 1 MiB, except a file's upload and download, which are the file's bytes. Times are RFC 3339.
 - **IDs** carry a prefix: `wi_` work items, `ofr_` offers, `lst_` work groups, `usr_` people, `acc_` agent accounts.
 - **Errors** look like `{"error": "<code>", "message": "<words for a person>"}`. See [Error codes](#error-codes).
 - **Not found or forbidden.** An item the caller can't see answers `404`, the same as a missing one. One they can see, but can't change the way they asked, answers `403`.
@@ -55,6 +56,8 @@ Users see these as "tasks".
 | `GET`, `POST /v1/work-items/{id}/comments` | Read comments, oldest first, or newest first with `order=desc` as for events, or add one: `{body, mentions?}`. `mentions` are user IDs to tell, who must be able to read the item |
 | `POST /v1/work-items/{id}/links` | Add a link: `{url, title?, kind?}`, with `url` https and at most 20 per item. `kind` is `pull_request`, `commit`, `build`, `document` or `other`, guessed from the URL when left out |
 | `DELETE /v1/work-items/{id}/links/{link}` | Remove a link |
+| `GET`, `POST /v1/work-items/{id}/files` | List an item's files, or add one. See [Files on a work item](#files-on-a-work-item) |
+| `GET`, `DELETE /v1/work-items/{id}/files/{file}` | Download a file, or remove it |
 
 Creating an item and sending it at once:
 
@@ -180,6 +183,32 @@ Collab serves the workspace's ontology contract (`contracts/ontology/README.md`)
 
 Drafts that agents make for a person are confirmed and dismissed at the ontology's proposal routes, `GET /v1/proposals`, `POST /v1/proposals/{id}/confirm` and `/dismiss`, and a batch's together at `POST /v1/proposals/groups/{id}/confirm` and `/dismiss` (the workspace's `contracts/ontology/README.md`).
 
+## Files on a work item
+
+An item holds up to 10 files: a screenshot, a spec or a log someone gives it, or a report an agent teammate hands back.
+
+| Method and path | Who | Does |
+| --- | --- | --- |
+| `POST /v1/work-items/{id}/files?name=<name>` | Anyone who may edit the item | Stores the raw body as a file and answers `201` with it. `Content-Type` is ignored: the type comes from the name's extension, or `application/octet-stream` |
+| `GET /v1/work-items/{id}/files` | Anyone who may read it, a manager reading a report's item included | `{"files": [...]}`, newest first, never the bytes |
+| `GET /v1/work-items/{id}/files/{file}` | The same | The bytes, with `Content-Type` the file's `mime_type`, `Content-Disposition: attachment; filename*=UTF-8''<name, percent-encoded>`, `X-Content-Type-Options: nosniff` and `Content-Length` |
+| `DELETE /v1/work-items/{id}/files/{file}` | The account that added it, or an owner of the item | `204`. Others who may read the item get `403`. The bytes go, and the file stops counting toward the limits at once |
+
+Others get `404`, as for the item. A file is:
+
+```json
+{"id": "fil_9a2…", "name": "login-error.png", "size": 819200, "mime_type": "image/png",
+ "sha256": "3f1c…", "added_by": "usr_51e…", "added_by_name": "Alice", "created_at": "2026-12-10T08:15:00Z"}
+```
+
+`added_by_name` is empty when the directory couldn't say.
+
+- **Names.** The last path segment of `name` is kept, without control characters and leading dots, at most 200 characters. An empty one is `400 bad_name`. A name the caller already used on the item replaces that file, whose bytes go. A name another account used becomes `<stem> (2)<ext>`, then `(3)`, so nobody's file is overwritten by someone else.
+- **Limits.** A file is at most 5 MB (`413 file_too_large`). An account's files in a tenant are at most 50 MB (`413 account_file_limit`), and a tenant's at most 1 GB (`413 tenant_file_limit`). An item holds at most 10 (`409 too_many_files`). Each message names the limit in MB. Totals count files not removed, a deleted item's included until the sweep deletes them, and hold under concurrent posts. A refused post keeps nothing.
+- **Activity.** Adding, replacing and removing record `file.added`, `file.replaced` and `file.removed` in the item's events, with `file_id` and `name`. They tell nobody and wake no agent: to have an agent act on a new file, send the item or comment.
+- **Deleted items.** A deleted item's files stop being listed or served at once (`404`). Their bytes are deleted 7 days later.
+- **Agents.** `work_get` and `work_brief` list an item's files with `id`, `name`, `size`, `mime_type`, `added_by` (a name) and `created_at`, newest first, and never the bytes. An agent teammate's runner downloads and uploads them through these routes with its own token.
+
 ## Agent tools (MCP)
 
 `POST /mcp` takes one JSON-RPC message per request (MCP over Streamable HTTP, with no session or stream). `initialize`, `ping` and `tools/list` need no token. `tools/call` needs a delegated token listing `t10-collab`, with the tool's action on the token and on every grant in its chain. Each generated ontology tool (`work_describe`, `work_get` and the rest) lists `_meta["t10/ontology"]`, `{"module": "collab", "tool": "<role>"}`, which ai-gateway's `object_get` reads to open a `collab:` reference; collab's own tools list none.
@@ -198,7 +227,7 @@ A result's text is JSON inside one `<module_record>` tag, which marks it as data
 | --- | --- | --- | --- |
 | `work_describe` | `work:read` | none | The [ontology](ontology.md): object types, properties, actions and their tiers, with the tenant's item types |
 | `work_search` | `work:read` | `type`, `filter?`, `q?`, `sort?`, `limit?`, `cursor?` | Search tasks, work groups, comments or offers, with `total` counting every match. "My overdue tasks" is `relation eq owner` and `overdue eq true`; "the tasks about this deal" is `about eq` its reference; `q` finds text in titles and descriptions |
-| `work_get` | `work:read` | `ref`, `sources?` | One object, with `titles` naming the people, work groups and tasks it points at, each link's total and first 5 objects, and the actions on it and whether each is allowed now |
+| `work_get` | `work:read` | `ref`, `sources?` | One object, with `titles` naming the people, work groups and tasks it points at, each link's total and first 5 objects, and the actions on it and whether each is allowed now. A task also lists its `files`, newest first, without their bytes |
 | `work_links` | `work:read` | `ref`, `link`, `limit?`, `cursor?` | Page one link of an object, such as a task's comments or owners |
 | `work_propose` | `work:propose` | `action`, `object?`, `params` | Draft an action for the person to confirm in Workbench |
 | `work_activity` | `work:read` | none | The person's drafts still waiting, and what assistants did for them in the last 7 days, with undo IDs while they last |
@@ -206,7 +235,7 @@ A result's text is JSON inside one `<module_record>` tag, which marks it as data
 | `work_act` | `work:act`, and `work:apply` for a propose action | `action`, `object?`, `revision?`, `params`, `request_id` | Take an action with no draft: `work_item.create`, which the person can undo for a day, and, when the person let their assistant act without asking (`work:apply`), any action `work_describe` marks `agent_applies` |
 | `work_people` | `work:read` | `q?` or `ids?`, paging | Find colleagues, or name user IDs |
 | `work_history` | `work:read` | `id`, paging | History, oldest first |
-| `work_brief` | `work:read`, teammates only | `id` | What it needs to act on an item, in one read: start here |
+| `work_brief` | `work:read`, teammates only | `id` | What it needs to act on an item, in one read, its files' names included: start here |
 | `work_workflow` | `work:read`, teammates only | `id` | Where an item is on its workflow, and a typed item's `moves` and `version` |
 | `work_create` | `work:write`, teammates only | `title`, `description?`, `priority?`, `due_at?`, `work_group_id?`, `unowned?`, `type?`, `fields?`, `subject_ref?` | Create an item the teammate owns |
 | `work_update` | `work:write`, teammates only | `id`, `version`, and fields to change | Edit fields or status |
@@ -281,6 +310,9 @@ collab's log lines carry the request's `trace_id` and its `tenant_id`, and an ag
 | `not_on_workflow`, `no_way_back`, `cant_skip`, `choose_way` | 409 | Workflow moves that don't apply |
 | `question_open`, `not_open` | 409 | The asker already waits on an answer on this item; the question was answered, withdrawn or closed first |
 | `too_many_links` | 409 | The item has 20 links |
+| `too_many_files` | 409 | The item has 10 files |
+| `bad_name` | 400 | A file's name is empty once cleaned |
+| `file_too_large`, `account_file_limit`, `tenant_file_limit` | 413 | A file over 5 MB, or one that would take the account's files in the tenant past 50 MB, or the tenant's past 1 GB. The message names the limit |
 | `not_for_type` | 409 | The item's type doesn't allow it, such as a work group or collaborator on a `participants` item |
 | `unknown_type` | 422 | No such item type in this tenant |
 | `transition_not_allowed`, `typed_item_not_on_workflow` | 409 | The item's type has no such move from its state for the caller, or its states keep it off workflows |

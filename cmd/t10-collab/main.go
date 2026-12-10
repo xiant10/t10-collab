@@ -87,6 +87,7 @@ func run() error {
 	}
 	org := people.New(people.Options{URL: cfg.AuthURL, ClientID: cfg.ClientID, ClientSecret: cfg.ClientSecret})
 	items := workitems.NewService(pool, org)
+	items.SetFileLimits(workitems.FileLimits{File: cfg.FileBytes, Account: cfg.AccountFileBytes, Tenant: cfg.TenantFileBytes})
 	api := server.New(server.Deps{
 		Pool: pool, Verifier: tokens, Org: org, Admins: roles.New(cfg.AuthURL, org.ServiceToken, org), Items: items, Types: types.NewStore(pool),
 		Offers: offers.NewService(pool, org, items), WorkGroups: workgroups.NewService(pool, org), Activity: activity.NewService(pool),

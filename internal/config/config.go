@@ -3,6 +3,8 @@ package config
 
 import (
 	"errors"
+	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/xiant10/t10-modkit/groups"
@@ -31,6 +33,11 @@ type Config struct {
 	// the module contract's groups feature: GROUP_READERS, comma separated, such
 	// as t10-memory. Empty, nobody may.
 	GroupReaders []string
+	// FileBytes, AccountFileBytes and TenantFileBytes limit task files: each
+	// file, each account's files in a tenant, and each tenant's
+	// (COLLAB_FILE_BYTES, COLLAB_ACCOUNT_FILE_BYTES, COLLAB_TENANT_FILE_BYTES).
+	// Zero keeps the defaults: 5 MB, 50 MB and 1 GB.
+	FileBytes, AccountFileBytes, TenantFileBytes int64
 }
 
 // Load reads and validates the configuration through getenv.
@@ -46,6 +53,19 @@ func Load(getenv func(string) string) (Config, error) {
 		AutomationsURL: strings.TrimRight(getenv("AUTOMATIONS_URL"), "/"),
 		AuditOpsKey:    getenv("AUDIT_OPS_KEY"),
 		GroupReaders:   groups.ParseReaders(getenv("GROUP_READERS")),
+	}
+	for key, into := range map[string]*int64{
+		"COLLAB_FILE_BYTES": &cfg.FileBytes, "COLLAB_ACCOUNT_FILE_BYTES": &cfg.AccountFileBytes, "COLLAB_TENANT_FILE_BYTES": &cfg.TenantFileBytes,
+	} {
+		raw := strings.TrimSpace(getenv(key))
+		if raw == "" {
+			continue
+		}
+		n, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || n < 1 {
+			return Config{}, fmt.Errorf("%s must be a positive number of bytes", key)
+		}
+		*into = n
 	}
 	if cfg.ListenAddr == "" {
 		cfg.ListenAddr = ":8082"
